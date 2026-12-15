@@ -24,6 +24,7 @@ history and an MCP management interface. It is a feasibility test, not product c
 # Rust (1.97+)
 rustup target add wasm32-unknown-unknown
 cargo build --release
+mkdir -p processors/build
 (cd processors/scale-deadband && \
   cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/scale_deadband.wasm ../build/scale_deadband_v1.wasm && \
   cargo build --release --target wasm32-unknown-unknown --features v2 && cp target/wasm32-unknown-unknown/release/scale_deadband.wasm ../build/scale_deadband_v2.wasm && \
