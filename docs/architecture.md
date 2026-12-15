@@ -4,7 +4,7 @@
 
 ## 1. 概述
 
-Octavia 是一个以 .NET 10 为后端、插件化的轻量级工业边缘计算引擎：采集、边缘处理、存储、推送全部以插件形式运行在一个可自治的服务端进程里，客户端通过 MCP 协议管理一台或多台服务端。本文档只描述架构，不含代码。
+Octavia 是一个以 Rust 为内核、插件化的轻量级工业边缘计算引擎：采集、边缘处理、存储、推送全部以插件形式运行在一个可自治的服务端进程里，客户端通过 MCP 协议管理一台或多台服务端。本文档只描述架构，不含代码。
 
 **目标**
 
@@ -31,9 +31,24 @@ Octavia 是一个以 .NET 10 为后端、插件化的轻量级工业边缘计算
 | `DataPoint` 上 60 多个开关字段（滤波、清洗、报警、SPC、脚本） | 每加一种算法就改模型和界面，无法插拔 | 每个点位挂一条有序的「处理管线」，算子是插件，参数由算子自带 schema 描述 |
 | `DataProcessor.ApplyEdgeProcessing` 一个 700 行方法串行执行 | 算子顺序固定，难测试难替换 | 管线由独立算子组成，顺序可配置，单算子可单测 |
 | WinForms 界面与服务进程合一 | 只能在 Windows 本机操作，无法远程、无法多服务端 | 引擎无头运行为系统服务；客户端独立，通过 MCP 连接本机或远程 |
-| `HttpListener` 手写 MCP JSON-RPC | 协议版本跟进慢，鉴权简单 | 使用官方 MCP C# SDK（ASP.NET Core 托管，Streamable HTTP） |
+| `HttpListener` 手写 MCP JSON-RPC | 协议版本跟进慢，鉴权简单 | 使用官方 MCP Rust SDK rmcp（Streamable HTTP） |
 | `CommunityStubs.cs` 用空实现屏蔽商业功能 | 开源代码里留着商业接口的空壳 | 商业功能以独立插件包和独立服务交付，开源仓库只保留扩展点 |
-| .NET Framework 4.8，仅 Windows | 无法上 Linux / ARM 工控机、容器 | .NET 10 LTS，跨平台，支持 NativeAOT 发布 |
+| .NET Framework 4.8，仅 Windows | 无法上 Linux / ARM 工控机、容器 | Rust 原生单文件，跨平台；原型 C# 驱动由 C# 驱动宿主继续运行 |
+
+**语言选型**
+
+服务端采用「Rust 内核 + 多语言驱动」：稳定性最关键的是 7×24 运行的引擎内核，协议覆盖度最关键的是驱动，两者分开选语言。
+
+| 部分 | 语言 | 理由 |
+| --- | --- | --- |
+| 引擎内核（调度、总线、管线、报警、存储、MQTT、MCP、配置、OTA） | Rust | 内存安全、无 GC 停顿，长期运行最稳；原生单文件，资源占用小；可直接编译到 OpenHarmony |
+| 驱动：常用与易实现协议 | Rust | Modbus、MQTT、HTTP、OPC UA 有可用库；三菱 MC、FINS 等报文简单，可自行实现 |
+| 驱动：原型已有的 40 种 | C#（C# 驱动宿主） | 第一天即获得完整协议覆盖；按使用频率逐个重写为 Rust，宿主逐步缩小 |
+| 驱动：只有 C 库或厂商 SDK | C/C++ + Rust 薄封装 | IEC 61850、FOCAS 等任何语言都只能封装原厂库 |
+| 处理算子插件 | WebAssembly（多种语言编译） | 沙箱隔离、可热替换，弥补 Rust 无法做进程内动态加载的短板 |
+| 客户端 | Dart（Flutter） | 见第 8 节，与服务端语言无关 |
+
+此方案已于 2026-12-15 选定，开工前先以 2 到 3 周 PoC 验证性能（见第 12 节）。
 
 ## 2. 需求映射
 
@@ -61,10 +76,10 @@ Octavia 是一个以 .NET 10 为后端、插件化的轻量级工业边缘计算
 | 客户端管理服务端 | 客户端经 MCP 管理工具 | 开源 | 7 |
 | 远程 OTA | OTA 代理 + 签名包 + A/B 槽位回滚 | 开源（单台）/ 商业（批量灰度） | 10.4 |
 | 客户端与服务端交互采用 MCP | MCP Streamable HTTP，工具 + 资源 + 通知 | 开源 | 7 |
-| 部署跨平台 | .NET 10，Windows / Linux / x64 / ARM64 / Docker | 开源 | 10.1 |
-| 后端采集采用 .NET | 全部服务端组件 | 开源 | 3 |
+| 部署跨平台 | Rust 原生构建，Windows / Linux / x64 / ARM64 / Docker | 开源 | 10.1 |
+| 后端采集稳定可靠（原提 .NET） | Rust 内核 + C# 驱动宿主兼容原型 .NET 驱动 | 开源 | 3 |
 | 前端非 Web、快速流畅、一套代码覆盖手机和 iPad | Flutter 客户端（推荐），Avalonia 为备选 | 开源 | 8 |
-| 客户端、服务端支持鸿蒙（附加项） | 客户端：Flutter OpenHarmony 分支；服务端：NativeAOT + 进程外插件 | 附加 | 11 |
+| 客户端、服务端支持鸿蒙（附加项） | 客户端：Flutter OpenHarmony 分支；服务端：Rust 内核与 Rust 驱动原生构建 | 附加 | 11 |
 
 ## 3. 总体架构
 
@@ -77,14 +92,14 @@ flowchart TB
     CLI[octavia 命令行]
     AI[AI 智能体<br/>任意 MCP 客户端]
   end
-  subgraph Engine[octavia-engine · .NET 10 无头服务，断网自治]
+  subgraph Engine[octavia-engine · Rust 内核 · 无头服务，断网自治]
     MCP[MCP Server<br/>工具·资源·通知·鉴权]
     CFG[配置服务<br/>版本·校验·回滚]
     OTA[OTA 代理<br/>签名·A/B 槽位·回滚]
-    HOST[插件宿主<br/>进程内·sidecar·热替换]
-    CORE[内核 Octavia.Core<br/>调度器 → 实时总线 → 处理管线 → 报警状态机]
-    DRV[驱动插件]
-    PROC[处理算子插件]
+    HOST[插件宿主<br/>sidecar·Wasm·热替换]
+    CORE[内核 octavia-core（Rust）<br/>调度器 → 实时总线 → 处理管线 → 报警状态机]
+    DRV[驱动插件<br/>Rust · C# 宿主 · C 封装]
+    PROC[处理算子插件<br/>Wasm]
     STO[存储插件]
     SINK[输出插件]
   end
@@ -109,21 +124,23 @@ flowchart TB
 
 ## 4. 服务端模块拆分
 
-服务端是一个 .NET 10 通用主机（Generic Host）进程 `octavia-engine`，由内核和一组插件组成。内核只负责调度、插件宿主、配置、消息总线和 MCP 网关，所有业务能力都在插件里。
+服务端是一个基于 tokio 异步运行时的 Rust 进程 `octavia-engine`，由内核和一组插件组成。内核只负责调度、插件宿主、配置、消息总线和 MCP 网关，所有业务能力都在插件里。
 
 ### 4.1 解决方案结构
 
-| 项目 | 职责 | 依赖 |
+| 组件（Rust crate 或进程） | 职责 | 依赖 |
 | --- | --- | --- |
-| `Octavia.Abstractions` | 插件 SDK：驱动、算子、存储、Sink 接口，数据模型，清单格式。单独发 NuGet 包，插件作者只引用它 | 无 |
-| `Octavia.Core` | 内核：设备与点位注册表、调度器、实时数据总线、处理管线执行器、报警状态机 | Abstractions |
-| `Octavia.Plugins.Host` | 插件发现、加载、隔离、版本并存、热替换，进程内与进程外两种宿主 | Core |
-| `Octavia.Config` | 声明式配置文档、JSON Schema 校验、版本历史、差异与回滚 | Core |
-| `Octavia.Mcp` | MCP Server（工具、资源、通知），鉴权，会话管理 | Core、Config |
-| `Octavia.Ota` | 更新代理：包下载、签名校验、槽位切换、健康检查与回滚 | Core |
-| `Octavia.Engine` | 可执行程序：组装上述模块，作为 Windows 服务 / systemd 服务 / 容器入口运行 | 全部 |
-| `Octavia.Cli` | 命令行管理工具 `octavia`，本质是一个 MCP 客户端，用于无桌面环境的服务器 | Abstractions |
-| `plugins/*` | 官方插件：各协议驱动、仿真器、标准算子、存储、MQTT Sink | Abstractions |
+| `octavia-sdk` | 插件契约：驱动、算子、存储、Sink 的接口与数据模型；gRPC 协议定义（.proto）与 WebAssembly 接口定义（WIT）。插件作者只依赖它 | 无 |
+| `octavia-core` | 内核：设备与点位注册表、调度器、实时数据总线、处理管线执行器、报警状态机 | sdk |
+| `octavia-plugin-host` | 插件发现、签名校验、sidecar 进程管理、Wasm 运行时（wasmtime）、版本并存与热替换 | core |
+| `octavia-config` | 声明式配置文档、JSON Schema 校验、版本历史、差异与回滚 | core |
+| `octavia-mcp` | MCP Server（官方 rmcp SDK）：工具、资源、通知、鉴权、会话 | core、config |
+| `octavia-ota` | 更新代理：包下载、签名校验、槽位切换、健康检查与回滚 | core |
+| `octavia-engine` | 可执行程序：组装上述模块，作为 Windows 服务 / systemd 服务 / 容器入口运行 | 全部 |
+| `octavia`（CLI） | 命令行管理工具，本质是一个 MCP 客户端，用于无桌面环境的服务器 | sdk |
+| `drivers/*`（Rust） | 官方 Rust 驱动：Modbus、MQTT 订阅、HTTP、OPC UA、仿真器、三菱 MC、FINS 等 | sdk |
+| `Octavia.DriverHost`（C#，.NET 10） | C# 驱动宿主：独立进程，通过适配层加载原型的 C# 驱动，以 gRPC 对接内核 | .proto |
+| `processors/*`（Wasm） | 官方处理算子：换算、滤波、清洗、报警等 | WIT |
 
 ### 4.2 采集与设备仿真
 
@@ -160,7 +177,7 @@ flowchart TB
                                                               [报警评估] → 报警事件
 ```
 
-- 算子类型：无状态变换（线性换算、表达式、开方、绝对值、修约）、有状态窗口（滑动平均、中值、指数平滑、变化率、SPC）、判定类（量程、冻结、3σ、IQR、报警）、脚本类（C# 脚本、Python 外部进程）。
+- 算子类型：无状态变换（线性换算、表达式、开方、绝对值、修约）、有状态窗口（滑动平均、中值、指数平滑、变化率、SPC）、判定类（量程、冻结、3σ、IQR、报警）、自定义类（用户编写的 Wasm 算子、Python sidecar）。
 - 管线模板：常用组合存成模板，点位引用模板并可覆盖参数，批量修改模板即批量生效。
 - 质量码贯穿全程：每个值携带 OPC 风格的质量码（Good / Uncertain / Bad + 子码），算子可以降级质量而不丢弃数据，由下游决定是否存储或推送。
 - 报警状态机：每个报警条件独立维护 `Normal → Pending(延时) → Active → Acknowledged → Cleared`，支持死区回差、确认、屏蔽，报警事件进入事件总线，供存储、MQTT 和工作流订阅。
@@ -186,22 +203,22 @@ MQTT 推送是一个输出（Sink）插件，基于 MQTTnet：
 
 ### 4.6 运行时总线与健康
 
-内核内部使用基于 `System.Threading.Channels` 的有界通道作为实时数据总线，采集、管线、存储、Sink 分属不同消费者，任何一方变慢只会触发该消费者的背压或丢弃策略，不阻塞采集。内核持续统计每个设备、插件、队列的吞吐、延迟、错误率，作为 MCP 资源暴露，并可选通过 OpenTelemetry 输出。
+内核内部使用 tokio 有界通道作为实时数据总线，采集、管线、存储、Sink 分属不同消费者，任何一方变慢只会触发该消费者的背压或丢弃策略，不阻塞采集。内核持续统计每个设备、插件、队列的吞吐、延迟、错误率，作为 MCP 资源暴露，并可选通过 OpenTelemetry 输出。
 
 ## 5. 插件模型
 
-驱动、处理算子、存储、输出四类插件共用一套宿主：统一的包格式和清单、两种运行方式（进程内与进程外）、统一的生命周期和热替换流程。
+驱动、处理算子、存储、输出四类插件共用一套宿主：统一的包格式和清单、三种运行方式（编译进内核、sidecar 进程、WebAssembly 沙箱）、统一的生命周期和热替换流程。
 
 ### 5.1 插件类型与接口
 
 | 类型 | 核心接口（概念） | 职责 | 示例 |
 | --- | --- | --- | --- |
-| 驱动 Driver | `IDriverFactory` → `IDeviceSession`：Connect / ReadBatch / Write / Subscribe | 与设备通信，产出带时间戳和质量码的原始值 | Modbus TCP/RTU、S7、OPC UA、FOCAS、仿真器 |
-| 算子 Processor | `IProcessor`：Process(值, 上下文) → 值，`IStatefulProcessor` 带状态快照 | 对单点或多点做变换、判定、报警 | 换算、滑动平均、3σ、报警、C# 脚本 |
-| 存储 Storage | `IHistoryWriter` + `IHistoryQuery` | 写入与查询历史数据和事件 | SQLite、TDengine、TimescaleDB |
-| 输出 Sink | `ISink`：Publish(批次) | 把实时数据和事件推到外部 | MQTT、Sparkplug B、Kafka、Webhook |
+| 驱动 Driver | `connect` / `read_batch` / `write` / `subscribe`（gRPC 服务或 Rust trait） | 与设备通信，产出带时间戳和质量码的原始值 | Modbus、OPC UA、仿真器（Rust）；S7、FOCAS 等（C# 宿主或 C 封装） |
+| 算子 Processor | `process(值, 上下文) → 值`，有状态算子额外提供状态快照导出与导入（WIT 接口） | 对单点或多点做变换、判定、报警 | 换算、滑动平均、3σ、报警、表达式 |
+| 存储 Storage | `write_batch` + `query` | 写入与查询历史数据和事件 | SQLite、TDengine、TimescaleDB |
+| 输出 Sink | `publish(批次)` | 把实时数据和事件推到外部 | MQTT、Sparkplug B、Kafka、Webhook |
 
-每个插件还通过 `IPluginDescriptor` 自描述：参数的 JSON Schema、默认值、能力声明（例如驱动是否支持写、订阅、批量读）。客户端据此自动生成配置表单，新增插件无需改客户端。
+每个插件还提供自描述信息：参数的 JSON Schema、默认值、能力声明（例如驱动是否支持写、订阅、批量读）。客户端据此自动生成配置表单，新增插件无需改客户端。
 
 ### 5.2 插件包与清单
 
@@ -209,12 +226,12 @@ MQTT 推送是一个输出（Sink）插件，基于 MQTTnet：
 
 ```json
 {
-  "id": "octavia.driver.modbus",
+  "id": "octavia.driver.s7",
   "version": "2.1.0",
   "kind": "driver",
   "sdk": ">=1.0 <2.0",
-  "runtime": "inproc",
-  "entry": "Octavia.Driver.Modbus.dll",
+  "runtime": "sidecar",
+  "entry": { "host": "dotnet-driver-host", "assembly": "Octavia.Driver.S7.dll" },
   "platforms": ["win-x64", "linux-x64", "linux-arm64"],
   "edition": "community",
   "signature": "..."
@@ -222,29 +239,30 @@ MQTT 推送是一个输出（Sink）插件，基于 MQTTnet：
 ```
 
 - `sdk` 约束插件 SDK 的兼容范围，宿主拒绝加载不兼容的版本。
-- `runtime` 取 `inproc` 或 `sidecar`，决定运行方式（见 5.3）。
+- `runtime` 取 `builtin`、`sidecar` 或 `wasm`，决定运行方式（见 5.3）；`sidecar` 的 `entry` 可以是独立可执行文件，也可以指向 C# 驱动宿主加载的程序集。
 - `edition` 标记开源或商业，商业插件需要有效许可证才能激活。
 - 包必须签名，宿主只加载受信发布者签名的插件；开发模式可关闭校验。
 
-### 5.3 两种运行方式
+### 5.3 三种运行方式
 
-|  | 进程内 inproc | 进程外 sidecar |
-| --- | --- | --- |
-| 机制 | 每个插件一个可回收的 `AssemblyLoadContext` | 插件作为独立子进程，经本地 gRPC（Unix 域套接字 / 命名管道）通信 |
-| 性能 | 最高，零序列化 | 有 IPC 开销，适合非热路径或低频设备 |
-| 隔离 | 共享进程，插件崩溃影响引擎 | 崩溃只影响自身，宿主自动重启 |
-| 语言 | .NET | 任意语言（Python、C、Go），便于复用厂商 SDK |
-| 适用 | 官方驱动、标准算子、存储 | 依赖原生 SDK 的驱动（FOCAS、OPC DA）、Python 算法、NativeAOT 环境（含鸿蒙） |
+|  | 编译进内核 builtin | sidecar 进程 | WebAssembly 沙箱 wasm |
+| --- | --- | --- | --- |
+| 机制 | Rust 插件随引擎一起编译、静态链接 | 独立子进程，经本地 gRPC（Unix 域套接字 / 命名管道）通信 | 在内核内的 wasmtime 沙箱中运行，按 WIT 接口调用 |
+| 性能 | 最高 | 有 IPC 开销，每次批量读约多数百微秒 | 接近原生，略低于 builtin |
+| 隔离 | 与内核同进程 | 崩溃只影响自身，宿主自动重启 | 内存隔离、可限 CPU 与内存，出错不影响内核 |
+| 热替换 | 不支持，随引擎 OTA 升级 | 支持 | 支持，毫秒级切换 |
+| 语言 | Rust | 任意（Rust、C#、C/C++、Python、Go） | 可编译到 Wasm 的语言（Rust、C/C++、Go 等） |
+| 适用 | 少量核心组件：SQLite 存储、MQTT Sink、仿真器 | 所有设备驱动（含 C# 驱动宿主、C 库封装）、数据库插件 | 处理算子、用户自定义算法 |
 
-默认官方插件走进程内；依赖 32 位原生库、不稳定第三方 SDK、或在 NativeAOT 发布（无法动态加载程序集）的环境下，统一走 sidecar。两种方式实现同一套接口，对内核透明。
+WebAssembly 沙箱不能直接访问串口、网络或原生库，所以驱动统一走 sidecar；算子只做计算，正好适合 Wasm。sidecar 和 wasm 两种方式都实现同一套接口，对内核透明。
 
 ### 5.4 热插拔与升级流程
 
 1. 上传：客户端经 MCP 调用 `plugin.install` 上传 `.ocpkg`，宿主校验签名、SDK 范围和平台。
-2. 并存：新版本加载到新的加载上下文（或启动新 sidecar），旧版本继续运行。
+2. 并存：新版本启动新的 sidecar 进程或新的 Wasm 实例，旧版本继续运行。
 3. 切换：按设备或点位逐个把绑定从旧版本切到新版本；有状态算子先导出状态快照，新版本导入后接管。切换期间采集不中断。
 4. 观察：新版本在观察窗口（默认 5 分钟）内错误率超过阈值则自动回切旧版本。
-5. 卸载：旧版本不再被引用后卸载其加载上下文或结束 sidecar。
+5. 回收：旧版本不再被引用后结束其进程或释放 Wasm 实例。
 
 替换同类插件（例如把滑动平均换成卡尔曼滤波）走同一流程，只是切换时更换的是算子类型而不是版本。
 
@@ -307,7 +325,7 @@ storage:
 
 ## 7. MCP 交互设计
 
-客户端与服务端之间只有一条通道：每个服务端运行一个 MCP Server（官方 [MCP C# SDK](https://csharp.sdk.modelcontextprotocol.io/) 的 ASP.NET Core 托管，Streamable HTTP 传输，单端点 `/mcp`）。Octavia 客户端、`octavia` 命令行、第三方 AI 智能体（Claude、Copilot 等）都是这个 Server 的平等客户端，因此「人用界面操作」和「AI 用自然语言操作」走的是同一套工具和权限。
+客户端与服务端之间只有一条通道：每个服务端运行一个 MCP Server（官方 Rust SDK [rmcp](https://docs.rs/crate/rmcp)，Streamable HTTP 传输，单端点 `/mcp`）。Octavia 客户端、`octavia` 命令行、第三方 AI 智能体（Claude、Copilot 等）都是这个 Server 的平等客户端，因此「人用界面操作」和「AI 用自然语言操作」走的是同一套工具和权限。
 
 ### 7.1 为什么用 MCP 而不是 REST + WebSocket
 
@@ -348,7 +366,7 @@ storage:
 
 ## 8. 客户端技术选型
 
-推荐 Flutter 作为客户端框架：它是四个候选里唯一同时满足「手机 / iPad 成熟、非 Web 自绘、桌面三平台、鸿蒙有可用路径」的方案。Avalonia 作为备选，如果团队更看重全栈 C# 和桌面端体验，可以改选它。
+推荐 Flutter 作为客户端框架：它是候选里唯一同时满足「手机 / iPad 成熟、非 Web 自绘、桌面三平台、鸿蒙有可用路径」的方案。服务端内核改用 Rust 后，C# 系框架（Avalonia、MAUI、Uno）「与后端共享代码」的优势不再成立；Rust 自身的 UI 框架（Slint、Makepad、Dioxus）在移动端和鸿蒙上尚不成熟，或依赖 WebView。
 
 ### 8.1 对比
 
@@ -359,7 +377,7 @@ storage:
 | Windows / macOS / Linux | 全部支持 | 全部支持，桌面最成熟 | 无 Linux | 全部支持 |
 | Android / iOS / iPad | 最成熟，生态最大 | 12.x 大幅改善 Android，官方包仍标 iOS 「experimental」 | 成熟 | 支持 |
 | 鸿蒙 HarmonyOS NEXT | OpenHarmony SIG 维护的 flutter\_flutter 分支，已有上架应用 | 社区 OpenHarmony.NET，仅 NativeAOT，尚早 | 无 | 未发现可用方案 |
-| 与 .NET 后端共享代码 | 否，靠 MCP schema 生成客户端模型 | 是，可直接引用 Abstractions | 是 | 是 |
+| 与后端共享代码（后端内核为 Rust，均不适用） | 否，靠 MCP schema 生成客户端模型 | 是，可直接引用 Abstractions | 是 | 是 |
 | MCP 客户端库 | mcp\_dart（支持 Streamable HTTP）等社区包 | 官方 MCP C# SDK | 官方 MCP C# SDK | 官方 MCP C# SDK |
 | 工业图表（高频趋势） | fl\_chart、Syncfusion，可自绘 Canvas | ScottPlot、LiveCharts2 | LiveCharts2 等 | LiveCharts2 等 |
 
@@ -368,7 +386,7 @@ storage:
 - 一套代码覆盖手机、iPad、桌面：Flutter 在移动端的成熟度和流畅度是确定的，而 Avalonia 的移动端（尤其 iOS）在官方描述里仍是实验性的。
 - 鸿蒙是附加项，但只有 Flutter 有可用的路径，而且由 OpenHarmony SIG 维护，不是个人项目。
 - 服务端与客户端之间只有 MCP，工具带 JSON Schema，客户端模型可从 schema 生成，语言不同的代价不大。
-- 代价：团队需要维护 Dart 和 C# 两种语言；MCP Dart 库是社区维护的，需要在 PoC 中验证协议版本和鉴权流程，必要时封装一层自己的 MCP 客户端（Streamable HTTP + JSON-RPC 工作量不大）。
+- 代价：客户端使用 Dart，与服务端 Rust 不同；MCP Dart 库是社区维护的，需要在 PoC 中验证协议版本和鉴权流程，必要时封装一层自己的 MCP 客户端（Streamable HTTP + JSON-RPC 工作量不大）。
 - 不选 MAUI：无 Linux 桌面（工控机常用）、无鸿蒙路径。不选 Uno：功能全，但鸿蒙无路径、社区规模小于前两者。
 
 ### 8.3 客户端结构
@@ -396,7 +414,7 @@ storage:
 | --- | --- | --- |
 | 引擎内核、插件宿主、MCP Server | 有 | 有 |
 | 协议驱动 | 常用协议（Modbus、S7、OPC UA、MQTT、HTTP、仿真器等） | 加专用协议（FOCAS、SECS/GEM、IEC 61850、DNP3 等）与厂商支持 |
-| 边缘处理算子 | 换算、滤波、清洗、报警、表达式、C# 脚本 | 加高级算法（卡尔曼、频谱/FFT、设备健康模型） |
+| 边缘处理算子 | 换算、滤波、清洗、报警、表达式、自定义 Wasm 算子 | 加高级算法（卡尔曼、频谱/FFT、设备健康模型） |
 | 存储 | SQLite、PostgreSQL/TimescaleDB、MySQL、InfluxDB | 加 TDengine 集群、Oracle、SQL Server 高可用 |
 | 输出 | MQTT、Sparkplug B、Webhook | 加 Kafka、OPC UA Server、云平台连接器 |
 | 客户端管理服务端数量 | ≤ 5 台 | 不限，分组、批量配置下发 |
@@ -450,7 +468,7 @@ Fabric 是跨点位、跨设备、跨服务端的分析层，建立在语义层�
 | 容器 | 边缘 Kubernetes（K3s）、Docker | 多架构镜像 `octavia/engine`（linux-x64、linux-arm64） |
 | 多站点（商业） | 多个工厂、上百台边缘节点 | 引擎 + Octavia Hub（中继、Fabric 汇聚、批量 OTA） |
 
-服务端发布为自包含（self-contained）单文件，目标平台为 win-x64、win-arm64、linux-x64、linux-arm64、linux-musl-arm64（Alpine 和部分国产 ARM 网关），以 Windows 服务或 systemd 服务运行。「服务端本地界面直接配置」由客户端的本机模式完成：客户端安装在服务端同一台机器上时，通过本地回环和本机凭据自动连接，无需配对；无桌面环境时使用 `octavia` 命令行。
+服务端内核编译为原生单文件（C# 驱动宿主为可选组件，仅在用到原型 C# 驱动时安装），目标平台为 win-x64、win-arm64、linux-x64、linux-arm64、linux-musl-arm64（Alpine 和部分国产 ARM 网关），以 Windows 服务或 systemd 服务运行。「服务端本地界面直接配置」由客户端的本机模式完成：客户端安装在服务端同一台机器上时，通过本地回环和本机凭据自动连接，无需配对；无桌面环境时使用 `octavia` 命令行。
 
 ### 10.2 服务端自治
 
@@ -487,7 +505,7 @@ OTA 覆盖三类对象：引擎本体、插件包、客户端（客户端走各�
 
 ## 11. 鸿蒙支持（附加项）
 
-客户端在鸿蒙上可行性较高，服务端可行但受限：两者都依赖社区维护的适配层，而非 Google 或微软的官方支持，因此作为附加项放在第 4 阶段，并先做 PoC 再承诺。
+服务端内核改用 Rust 后，鸿蒙服务端从「可行但受限」变为「原生可行」；客户端仍依赖 Flutter 的 OpenHarmony 社区分支。鸿蒙仍作为附加项放在第 4 阶段，先做 PoC 再承诺。
 
 ### 11.1 客户端
 
@@ -497,18 +515,18 @@ OTA 覆盖三类对象：引擎本体、插件包、客户端（客户端走各�
 
 ### 11.2 服务端
 
-- 场景：边缘服务端运行在鸿蒙 PC 或基于 OpenHarmony 的国产工业网关（如开鸿系操作系统）上。
-- 路径：社区项目 [OpenHarmony.NET](https://openharmony-net.github.io/docs/en-us) 已把 .NET 适配到 OpenHarmony / HarmonyOS NEXT，但只能用 NativeAOT（系统禁止 JIT 生成可执行代码），且有 seccomp 系统调用白名单的限制。
-- 架构上的应对：引擎核心保持 NativeAOT 兼容（不依赖运行时反射发射、使用源码生成的 JSON 序列化与依赖注入）；NativeAOT 无法动态加载程序集，所以鸿蒙版的插件全部以 sidecar 方式运行，或在构建时静态链接一组官方插件。这正是第 5.3 节设计两种运行方式的原因之一。
-- 在 OpenHarmony 的 Linux 内核发行版上（非 HarmonyOS NEXT 应用沙箱），可直接使用 linux-musl-arm64 构建，限制更少。
+- 场景：边缘服务端运行在鸿蒙 PC 或基于 OpenHarmony 的国产工业网关上。
+- 路径：Rust 编译器原生支持 OpenHarmony 目标平台，Rust 内核、Rust 驱动和 Wasm 算子可直接构建运行，不依赖社区 .NET 移植。
+- 限制：C# 驱动宿主在鸿蒙上只能依赖社区项目 [OpenHarmony.NET](https://openharmony-net.github.io/docs/en-us)（仅 NativeAOT，有 seccomp 限制），因此鸿蒙版只提供 Rust 驱动，需要的协议优先重写为 Rust。
+- 在 OpenHarmony 的 Linux 内核发行版上（非 HarmonyOS NEXT 应用沙箱），限制更少，按普通 Linux ARM64 网关部署。
 
 ### 11.3 进入条件
 
 | 检查项 | 通过标准 |
 | --- | --- |
 | Flutter ohos 客户端 PoC | 连接管理、实时监控、趋势图三个页面在鸿蒙真机流畅运行 |
-| 服务端 NativeAOT PoC | 内核 + Modbus 驱动 + SQLite + MQTT 在鸿蒙设备上连续运行 72 小时无崩溃 |
-| sidecar 插件 | 至少一个驱动以 sidecar 方式在鸿蒙上运行 |
+| 服务端 PoC | 内核 + Modbus 驱动 + SQLite + MQTT 在鸿蒙设备上连续运行 72 小时无崩溃 |
+| sidecar 插件 | Rust 驱动以 sidecar 方式、Wasm 算子在鸿蒙上正常运行 |
 
 截至 2026-12，上述两个社区项目的版本号与平台支持变化较快，进入第 4 阶段前需要重新核实。
 
@@ -518,36 +536,37 @@ OTA 覆盖三类对象：引擎本体、插件包、客户端（客户端走各�
 
 ```mermaid
 flowchart TB
-  P1["阶段 1 · 引擎内核（开源 MVP）<br/>内核、插件宿主、配置版本；Modbus/S7/OPC UA/仿真器；标准算子、SQLite、MQTT、MCP Server、CLI"]
+  P1["阶段 1 · 引擎内核（开源 MVP）<br/>Rust 内核、sidecar 与 Wasm 插件宿主、配置版本；Rust 驱动（Modbus/OPC UA/MQTT/仿真器）+ C# 驱动宿主；Wasm 算子、SQLite、MQTT、MCP Server（rmcp）、CLI"]
   G1{{"关口：仿真 1 万点位、1 秒周期连续运行 72 小时稳定"}}
-  P2["阶段 2 · 客户端与远程管理<br/>Flutter 客户端；多服务端、远程配置与回滚、插件热替换、sidecar；单台 OTA；原型驱动迁移"]
+  P2["阶段 2 · 客户端与远程管理<br/>Flutter 客户端；多服务端、远程配置与回滚、插件热替换、sidecar；单台 OTA；高频 C# 驱动重写为 Rust"]
   G2{{"关口：管理 5 台服务端；OTA 回滚演练通过"}}
   P3["阶段 3 · 商业版<br/>语义层、Fabric 分析、事件工作流、Octavia Hub、批量 OTA、OIDC"]
   G3{{"关口：鸿蒙 PoC 达到 11.3 节进入条件"}}
-  P4["阶段 4 · 鸿蒙（附加项）<br/>Flutter ohos 客户端；引擎 NativeAOT + sidecar 插件"]
+  P4["阶段 4 · 鸿蒙（附加项）<br/>Flutter ohos 客户端；Rust 内核与 Rust 驱动原生构建"]
   P1 --> G1 --> P2 --> G2 --> P3 --> G3 --> P4
 ```
 
 *Diagram: 开源引擎内核先行，商业能力与鸿蒙在关口通过后再启动 (路线图 · 4 个阶段，3 个关口)*
 
-阶段 1 只做引擎和命令行，用仿真器替代真实设备完成压测；客户端在阶段 2 开始，因为它只依赖已稳定的 MCP 工具接口。鸿蒙客户端和 NativeAOT 引擎的 PoC 可以在阶段 2 并行小规模验证，尽早暴露兼容性问题。
+正式进入阶段 1 前先做 2 到 3 周的语言方案 PoC：Rust 内核 + Rust Modbus 驱动 + C# 驱动宿主跑一个原型驱动 + rmcp + SQLite，用仿真 1 万点位、1 秒周期压测 72 小时，达标即确认 Rust 内核方案。阶段 1 只做引擎和命令行；客户端在阶段 2 开始，因为它只依赖已稳定的 MCP 工具接口。鸿蒙客户端 PoC 可以在阶段 2 并行小规模验证。
 
 ### 主要风险
 
 | 风险 | 影响 | 应对 |
 | --- | --- | --- |
+| 团队 Rust 经验不足 | 阶段 1 进度变慢、代码质量不稳 | 先做 PoC 验证；内核保持小而稳，功能尽量放在插件里；引入代码评审和 Clippy 等静态检查 |
+| Rust 工业协议库不全或不成熟 | 驱动覆盖不足 | 原型 C# 驱动通过 C# 驱动宿主兼容；按使用频率逐个重写；商用 DNP3、rodbus 等注意授权 |
 | MCP 承载高频实时数据的性能不足 | 大规模监控视图卡顿 | 节流订阅 + 服务端降采样；预留 WebSocket 二进制旁路（第 7.4 节） |
 | Dart MCP 客户端库为社区维护 | 协议版本、鉴权流程跟进慢 | 阶段 2 开始前 PoC；必要时自维护一层薄客户端 |
-| 进程内插件崩溃拖垮引擎 | 全站采集中断 | 不可信或依赖原生 SDK 的插件强制 sidecar；引擎由系统服务自动拉起 |
-| 可回收 AssemblyLoadContext 卸载不干净 | 多次热替换后内存增长 | 插件 SDK 规范禁止静态事件订阅；卸载后检测弱引用，失败则提示在维护窗口重启 |
-| 原型 40 种驱动迁移工作量大 | 阶段 2 延期 | 按使用频率分批迁移；先用适配器包装原 `IDriver`，再逐个重写为批量读 |
-| 鸿蒙适配依赖社区项目 | 阶段 4 可行性不确定 | 定位为附加项，设进入条件；引擎内核从阶段 1 起保持 NativeAOT 兼容 |
+| sidecar 的 gRPC 开销与进程管理复杂度 | 高频点位延迟增加，进程数量多 | 批量读写、同一 sidecar 承载多个设备；PoC 中实测延迟 |
+| WebAssembly 算子的生态和调试体验 | 用户自定义算子门槛高 | 提供 Rust 算子模板与本地调试工具；简单计算用内置表达式算子即可 |
+| 鸿蒙客户端依赖社区项目 | 阶段 4 可行性不确定 | 定位为附加项，设进入条件 |
 | 开源与商业边界模糊 | 社区信任与商业收入两失 | 以插件包和独立服务划界（第 9 节），开源仓库不含商业空壳 |
 
 ### 待确认问题
 
+- 服务端语言方案：已选定「Rust 内核 + 多语言驱动」（2026-12-15），PoC 用于验证性能与 gRPC 接口。
 - 开源版管理服务端数量上限（暂定 5 台）与开源驱动清单是否合适。
-- 客户端是否接受 Dart，还是更看重全栈 C#（那样改选 Avalonia，接受移动端与鸿蒙的风险）。
 - 默认时序库是否就用 SQLite，还是默认捆绑 TDengine（原型里用得最多）。
 
 ### 来源
@@ -558,3 +577,6 @@ flowchart TB
 - [Avalonia 12 发布说明](https://avaloniaui.net/blog/avalonia-12)
 - [OpenHarmony SIG Flutter 分支](https://gitee.com/openharmony-sig/flutter_flutter)
 - [OpenHarmony.NET 文档](https://openharmony-net.github.io/docs/en-us)
+- [rmcp（官方 Rust MCP SDK）](https://docs.rs/crate/rmcp)
+- [async-opcua](https://docs.rs/crate/async-opcua/0.18.0/source/README.md)
+- [dnp3（Step Function I/O）](https://docs.rs/crate/dnp3/latest/source/README.md)
