@@ -1,0 +1,10 @@
+[package]
+name = "modbus-sim"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp-server"] }
+anyhow = { workspace = true }

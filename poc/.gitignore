@@ -1,0 +1,7 @@
+target/
+processors/scale-deadband/target/
+dotnet/out/
+dotnet/**/bin/
+dotnet/**/obj/
+bench/data/
+processors/build/

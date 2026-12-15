@@ -1,0 +1,62 @@
+syntax = "proto3";
+package octavia.driver.v1;
+
+// Contract between the Octavia engine and an out-of-process (sidecar) driver.
+// Any language that speaks gRPC can implement it: Rust, C#, C/C++, Python, Go.
+service Driver {
+  // Self-description: driver id, version, capabilities and the JSON Schema of its parameters.
+  rpc Describe(Empty) returns (DriverInfo);
+  // Open a session to one device. Params are driver-specific JSON validated against DriverInfo.params_schema.
+  rpc OpenSession(ConnectRequest) returns (ConnectReply);
+  // Read a batch of points from one device. The engine groups points by scan group.
+  rpc ReadBatch(ReadBatchRequest) returns (ReadBatchReply);
+  rpc CloseSession(DeviceRef) returns (Empty);
+}
+
+message Empty {}
+
+message DriverInfo {
+  string id = 1;
+  string version = 2;
+  string language = 3;
+  bool supports_write = 4;
+  bool supports_subscribe = 5;
+  string params_schema = 6;
+}
+
+message ConnectRequest {
+  string device_id = 1;
+  string params_json = 2;
+}
+
+message ConnectReply {
+  bool ok = 1;
+  string message = 2;
+}
+
+message DeviceRef { string device_id = 1; }
+
+message PointRef {
+  uint32 handle = 1;     // engine-side index, echoed back in Sample
+  string address = 2;    // driver-specific address, e.g. "40001"
+  string data_type = 3;  // float32 | int16 | uint16 | bool ...
+  string name = 4;
+}
+
+message ReadBatchRequest {
+  string device_id = 1;
+  repeated PointRef points = 2;
+}
+
+// Quality follows OPC UA's top bits: 0 = Good, 1 = Uncertain, 2 = Bad.
+message Sample {
+  uint32 handle = 1;
+  double value = 2;
+  int64 source_ts_ms = 3;
+  uint32 quality = 4;
+}
+
+message ReadBatchReply {
+  repeated Sample samples = 1;
+  string error = 2;
+}
