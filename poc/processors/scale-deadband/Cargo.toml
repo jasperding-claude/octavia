@@ -1,0 +1,26 @@
+[package]
+name = "scale-deadband"
+edition = "2021"
+version = "0.1.0"
+license = "Apache-2.0"
+
+# Octavia processing operator compiled to WebAssembly (wasm32-unknown-unknown).
+# Build v1: cargo build --release --target wasm32-unknown-unknown
+# Build v2: cargo build --release --target wasm32-unknown-unknown --features v2
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+v2 = []
+runaway = []
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+
+[workspace]
+
+[dependencies]
+dlmalloc = { version = "0.2.14", features = ["global"] }

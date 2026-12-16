@@ -1,0 +1,14 @@
+[package]
+name = "modbus-sidecar"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+octavia-proto = { path = "../../crates/octavia-proto" }
+tokio = { workspace = true }
+tonic = { workspace = true }
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }

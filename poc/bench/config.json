@@ -1,0 +1,203 @@
+{
+  "scan_ms": 1000,
+  "sqlite": "bench/data/octavia.db",
+  "retention_s": 600,
+  "processor": {
+    "wasm": "processors/build/scale_deadband_v1.wasm",
+    "scale": 1.0,
+    "offset": 0.0,
+    "deadband": 0.05
+  },
+  "mcp_listen": "127.0.0.1:8730",
+  "stats_file": "bench/data/stats.jsonl",
+  "stats_every_s": 10,
+  "sidecars": [
+    {
+      "id": "modbus",
+      "program": "target/release/modbus-sidecar",
+      "args": [
+        "--listen",
+        "127.0.0.1:50061"
+      ],
+      "endpoint": "http://127.0.0.1:50061"
+    },
+    {
+      "id": "dotnet-host",
+      "program": "/root/.dotnet/dotnet",
+      "args": [
+        "dotnet/out/Octavia.DriverHost.dll",
+        "--listen",
+        "127.0.0.1:50062"
+      ],
+      "endpoint": "http://127.0.0.1:50062"
+    }
+  ],
+  "devices": [
+    {
+      "id": "press-01",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15020,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-02",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15021,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-03",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15022,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-04",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15023,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-05",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15024,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-06",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15025,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-07",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15026,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "press-08",
+      "sidecar": "modbus",
+      "params": {
+        "host": "127.0.0.1",
+        "port": 15027,
+        "unit": 1,
+        "timeout_ms": 800
+      },
+      "points": {
+        "count": 1000,
+        "start": 40001,
+        "step": 2,
+        "data_type": "float32",
+        "prefix": "temp"
+      }
+    },
+    {
+      "id": "sim-01",
+      "sidecar": "dotnet-host",
+      "params": {
+        "driver": "Simulator",
+        "name": "sim-01"
+      },
+      "points": {
+        "count": 1000,
+        "start": 1,
+        "step": 1,
+        "data_type": "float",
+        "prefix": "press"
+      }
+    },
+    {
+      "id": "sim-02",
+      "sidecar": "dotnet-host",
+      "params": {
+        "driver": "Simulator",
+        "name": "sim-02"
+      },
+      "points": {
+        "count": 1000,
+        "start": 1,
+        "step": 1,
+        "data_type": "float",
+        "prefix": "flow"
+      }
+    }
+  ]
+}
