@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/octavia-sdk",
+    "crates/octavia-core",
+    "crates/octavia-plugin-host",
+    "crates/octavia-config",
+    "crates/octavia-mcp",
+    "crates/octavia-engine",
+    "crates/octavia-cli",
+    "tests",
+]
+# poc/ 是冻结的参考实现，有自己的工作区；processors/ 编译到 wasm32-wasip2，也是单独的工作区。
+exclude = ["poc", "processors"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jasperding-claude/octavia"
+rust-version = "1.97"
+
+[workspace.dependencies]
+octavia-sdk = { path = "crates/octavia-sdk" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+prost = "0.14"
+protoc-bin-vendored = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "process", "fs", "io-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+prost-build = "0.14"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+
+[profile.release]
+debug = 1

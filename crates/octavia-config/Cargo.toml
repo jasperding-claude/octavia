@@ -1,0 +1,14 @@
+[package]
+name = "octavia-config"
+description = "Octavia 配置服务：配置模型、Schema、版本库、差异、变更计划"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -57,9 +57,9 @@ octavia/
 │   ├── modbus/  opcua/  mqtt-sub/  simulator/  host/
 ├── storage/sqlite/
 ├── sinks/mqtt/
-├── processors/                # 10 个官方算子，各自一个 crate，编译为 Wasm 组件
+├── processors/                # 10 个官方算子与模板，各自一个 crate，编译为 Wasm 组件（单独的 Cargo 工作区）
 ├── dotnet/DriverHost/         # C# 驱动宿主（从 poc 迁移并产品化）
-├── tests/                     # 跨进程集成测试与浸泡测试脚本
+├── tests/                     # 跨进程集成测试、测试用插件与浸泡测试脚本（crate octavia-tests）
 └── poc/                       # 冻结
 ```
 
@@ -249,6 +249,13 @@ gRPC（`proto/`，包名 `octavia.*.v1`）：
 | `storage.proto` | `Storage` | `Describe`、`Open`、`WriteBatch`（返回已持久化的序号）、`Query`（含降采样参数）、`QueryEvents`、`Retain` |
 | `sink.proto` | `Sink` | `Describe`、`Open`、`Publish`（批次 + 事件）、`Health` |
 
+M0 定稿时补充的约定（以 `proto/` 为准）：
+
+- 质量码在协议里用 `uint32` 承载 16 位值（protobuf 没有 16 位整数），超过 `0xFFFF` 按 Bad / 无效值处理；子码常量在 `octavia-sdk` 的 `Quality` 里。
+- 采样只带点位句柄。存储与输出需要永久点位 id，由 `WriteBatch` / `Publish` 里的 `PointBinding` 列表给出：某个句柄第一次出现的那批带上它的对应关系，配置变更后引擎重发。
+- `OpenSession` 分开传通道参数和设备参数；`ReadBatch` 对读不到的点位返回 Bad 质量码而不是省略。
+- 生成代码的模块路径与包名对应，例如 `octavia_sdk::proto::driver::v1`。
+
 相对 PoC 的 `driver.proto`：值改为 `Value` 联合类型；增加 `Write`、`Subscribe`、`ValidateAddress`、`Health`；`Describe` 增加 `max_batch`、`sdk_version`。
 
 WIT（`wit/processor.wit`）：
@@ -258,7 +265,7 @@ package octavia:processor@1.0.0;
 
 world processor {
   record sample { point: u32, ts: s64, value: f64, quality: u16 }
-  record output { value: f64, quality: u16, keep: bool, flags: u32 }
+  record output { value: f64, quality: u16, keep: bool, %flags: u32 }
 
   export describe: func() -> string;                        // 名称、版本、参数 JSON Schema
   export configure: func(point: u32, params: string) -> result<_, string>;
@@ -268,7 +275,7 @@ world processor {
 }
 ```
 
-`keep: false` 表示该样本被过滤（如死区内未变化）；`flags` 由报警算子用来输出各级限值的越限位。
+`keep: false` 表示该样本被过滤（如死区内未变化）；`flags` 由报警算子用来输出各级限值的越限位。`flags` 是 WIT 关键字，在 `.wit` 文件里写作 `%flags`，生成的 Rust 字段名仍是 `flags`。
 
 ### 6.5 官方算子
 

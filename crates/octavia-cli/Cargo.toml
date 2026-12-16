@@ -1,0 +1,18 @@
+[package]
+name = "octavia-cli"
+description = "Octavia 命令行（MCP 客户端）"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "octavia"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+// Octavia 处理算子接口 v1。算子编译为 WebAssembly 组件（wasm32-wasip2），由引擎用 wasmtime 加载。
+// 一个算子实例服务同一条管线上的多个点位，用 point 区分各点位的参数与状态。
+package octavia:processor@1.0.0;
+
+world processor {
+  record sample { point: u32, ts: s64, value: f64, quality: u16 }
+  // keep: false 表示该样本被过滤（例如死区内未变化）；
+  // flags（WIT 关键字，写作 %flags）由报警算子输出各级限值的越限位，其他算子填 0。
+  record output { value: f64, quality: u16, keep: bool, %flags: u32 }
+
+  // 名称、版本、参数 JSON Schema，JSON 文本。
+  export describe: func() -> string;
+  // 为一个点位设置参数（JSON 文本），参数不合法时返回错误说明。
+  export configure: func(point: u32, params: string) -> result<_, string>;
+  // 处理一批样本，返回与输入等长、一一对应的输出。
+  export process: func(batch: list<sample>) -> list<output>;
+  // 导出与恢复全部点位的状态，用于单独重载时把状态交给新版本。
+  export snapshot: func() -> list<u8>;
+  export restore: func(state: list<u8>) -> result<_, string>;
+}
