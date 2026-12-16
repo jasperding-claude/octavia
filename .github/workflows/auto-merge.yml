@@ -27,7 +27,8 @@ jobs:
       - name: Merge open PRs labeled "auto-merge"
         run: |
           set -euo pipefail
-          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&per_page=100" \
+          # 按 PR 创建时间从早到晚依次合并
+          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&sort=created&direction=asc&per_page=100" \
             --jq ".[] | select(.draft == false) | select(any(.labels[]; .name == \"$LABEL\")) | .number")
           if [ -z "$prs" ]; then
             echo "没有带 $LABEL 标签的可合并 PR。"
