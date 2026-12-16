@@ -123,6 +123,7 @@ async fn drain(core: &Core) {
             if s.memory_batches == 0
                 && s.segments == 0
                 && s.cursor > 0
+                && s.cursor == s.last_sequence
                 && core.history_events(0, i64::MAX).await.is_ok()
             {
                 break;
@@ -130,7 +131,12 @@ async fn drain(core: &Core) {
         }
     })
     .await
-    .unwrap()
+    .unwrap_or_else(|_| {
+        panic!(
+            "storage db did not drain within 30s: {:?}",
+            core.stats().storage["db"]
+        )
+    })
 }
 async fn stop_scans(core: &mut Core, d: &ConfigDocument) {
     let e = empty(d);
@@ -194,7 +200,7 @@ async fn load(seconds: u64, rss: bool) {
         })
         .collect::<HashMap<_, _>>();
     stop_scans(&mut core, &d).await;
-    let rows = core.history(ids, 0, i64::MAX, None).await.unwrap();
+    let rows = core.history(ids.clone(), 0, i64::MAX, None).await.unwrap();
     core.shutdown().await;
     let (counts, expected) = capture.await.unwrap();
     assert_eq!(counts.len(), 10000);
@@ -205,13 +211,33 @@ async fn load(seconds: u64, rss: bool) {
             .or_default()
             .push(row.last.unwrap())
     }
-    assert!(expected == actual);
-    tokio::task::spawn_blocking(move || verify_load(tmp, counts, seconds))
+    for id in ids {
+        let handle = map[&id];
+        let want = &expected[&handle];
+        let got = actual.remove(&handle).unwrap_or_default();
+        if let Some(i) = (0..want.len().max(got.len())).find(|&i| want.get(i) != got.get(i)) {
+            panic!(
+                "point {id}: expected {} samples, got {}. First difference at index {i}: expected {:?}, got {:?}",
+                want.len(), got.len(), want.get(i), got.get(i)
+            );
+        }
+    }
+    assert!(
+        actual.is_empty(),
+        "unexpected point handles: {:?}",
+        actual.keys()
+    );
+    tokio::task::spawn_blocking(move || verify_load(tmp, counts, map, seconds))
         .await
         .unwrap();
 }
 
-fn verify_load(tmp: tempfile::TempDir, counts: HashMap<u32, usize>, seconds: u64) {
+fn verify_load(
+    tmp: tempfile::TempDir,
+    counts: HashMap<u32, usize>,
+    map: HashMap<String, u32>,
+    seconds: u64,
+) {
     let c = rusqlite::Connection::open(tmp.path().join("storage/db/storage.db")).unwrap();
     let sql = "SELECT name FROM sqlite_schema
                WHERE name GLOB 'samples_*' AND type='table' ORDER BY name";
@@ -223,7 +249,7 @@ fn verify_load(tmp: tempfile::TempDir, counts: HashMap<u32, usize>, seconds: u64
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let mut last = HashMap::new();
-    let mut seen = HashMap::new();
+    let mut seen = HashMap::<u32, usize>::new();
     for table in tables {
         let mut s = c
             .prepare(&format!("SELECT handle,ts FROM {table} ORDER BY point,ts"))
@@ -234,12 +260,33 @@ fn verify_load(tmp: tempfile::TempDir, counts: HashMap<u32, usize>, seconds: u64
             let ts: i64 = r.get(1).unwrap();
             *seen.entry(h).or_default() += 1;
             if let Some(prev) = last.insert(h, ts) {
-                assert!((1..=1500).contains(&(ts - prev)), "gap {}", ts - prev)
+                assert!(
+                    (1..=1500).contains(&(ts - prev)),
+                    "handle {h}: gap {} ms between {prev} and {ts}",
+                    ts - prev
+                )
             }
         }
     }
-    assert_eq!(seen, counts);
-    assert!(counts.values().all(|&n| n + 1 >= seconds as usize));
+    for (id, h) in map {
+        let expected = counts[&h];
+        let actual = seen.remove(&h).unwrap_or_default();
+        assert_eq!(
+            actual,
+            expected,
+            "point {id}: expected {expected} samples, got {actual}, last stored ts {:?}",
+            last.get(&h)
+        );
+        assert!(
+            expected + 1 >= seconds as usize,
+            "point {id}: only {expected} samples in {seconds}s"
+        );
+    }
+    assert!(
+        seen.is_empty(),
+        "unexpected stored handles: {:?}",
+        seen.keys()
+    );
     eprintln!(
         "M6-01 {} samples, 10000 points, 100 raw comparisons",
         counts.values().sum::<usize>()

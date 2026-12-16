@@ -16,12 +16,14 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize)]
 pub struct StorageStats {
     pub memory_batches: usize,
     pub spilled_bytes: u64,
     pub segments: usize,
     pub cursor: u64,
+    /// Latest batch sequence issued or recovered, excluding unused reservations.
+    pub last_sequence: u64,
     pub dropped_samples: u64,
     pub dropped_batches: u64,
     pub pid: Option<u32>,
@@ -121,6 +123,7 @@ impl Wal {
             bus,
             stats: StorageStats {
                 cursor: saved,
+                last_sequence: saved,
                 ..Default::default()
             },
             segments: VecDeque::new(),
@@ -180,6 +183,7 @@ impl Wal {
             }
             drop(file);
             w.sequence = w.sequence.max(last);
+            w.stats.last_sequence = w.stats.last_sequence.max(last);
             if offset == 0 || last <= saved {
                 fs::remove_file(path)?;
                 continue;
@@ -228,6 +232,7 @@ impl Wal {
         self.reserve()?;
         self.sequence += 1;
         pending.batch.sequence = self.sequence;
+        self.stats.last_sequence = self.sequence;
         self.memory.push_back((at, pending));
         Ok(())
     }
@@ -642,6 +647,7 @@ mod tests {
         fs::write(file, &data).unwrap();
         fs::write(path.join("3.seg"), [0, 1, 2]).unwrap();
         let mut w = open();
+        assert_eq!(w.stats.last_sequence, 4);
         assert_eq!(w.front().unwrap().unwrap().sequence, 1);
         w.advance(1).unwrap();
         assert_eq!(w.front().unwrap().unwrap().sequence, 4);
@@ -689,6 +695,11 @@ mod tests {
         })
         .await
         .unwrap();
+        {
+            let stats = writer.stats.lock();
+            assert_eq!(stats.last_sequence, b.sequence);
+            assert_eq!(stats.cursor, 0);
+        }
         writer.tx.send(Input::Ack(b.sequence)).unwrap();
         writer.stop().await.unwrap();
         assert_eq!(

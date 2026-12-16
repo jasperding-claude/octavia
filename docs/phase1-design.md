@@ -357,19 +357,22 @@ OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项
 | `point.read` | 最新值（多点） | 查看者 |
 | `point.write` | 写设备值；设备 `write: true` 时才可用 | 工程师 |
 | `history.query`、`events.query` | 历史值（可降采样）、事件 | 查看者 |
-| `alarm.list`、`alarm.ack`、`alarm.shelve` | 活动报警、确认、屏蔽 | 查看者 / 操作员 / 操作员 |
+| `alarm.list`、`alarm.ack`、`alarm.shelve`、`alarm.unshelve` | 活动报警、确认、屏蔽、手动解除屏蔽 | 查看者 / 操作员 / 操作员 / 操作员 |
 | `plugin.list`、`plugin.restart`、`processor.reload` | 已安装插件与进程状态、重启 sidecar、重载算子 | 查看者 / 工程师 / 工程师 |
 | `simulator.inject_fault` | 对仿真设备触发故障 | 操作员 |
-| `token.list`、`token.revoke` | 令牌管理 | 管理员 |
+| `token.list`、`token.create`、`token.revoke` | 令牌管理（`token.create` 只在创建时返回一次明文，供 `octavia token create` 使用） | 管理员 |
 
-所有工具带 JSON Schema 与 `readOnlyHint` / `destructiveHint` 标注。PoC 的 `sidecar_kill` 只在 `devMode` 下注册。
+所有工具带 JSON Schema 与 `readOnlyHint` / `destructiveHint` 标注。PoC 的 `sidecar_kill` 改名 `sidecar.kill`，只在 `--dev-mode` 下注册，需要管理员。
+
+- `simulator.inject_fault` 通过驱动的 `Write` 写仿真设备的保留地址 `_fault` 实现，仿真驱动不需要额外接口。
+- 审计的参数摘要逐字段记录：短的标量原样记录（如写入的点位和值、确认的报警 id、回滚的版本号），大的文档或数组只记录大小和 SHA-256，名称像令牌、密码、密钥的字段一律记为 `<redacted>`。
 
 ### 9.3 资源与订阅
 
 | 资源 | 内容 | 推送 |
 | --- | --- | --- |
 | `octavia://node/health` | 同 `node.health` | 每 5 秒 |
-| `octavia://devices/{id}/live` | 该设备全部点位最新值 | 变化时，按订阅者声明的最小间隔合并（默认 1 秒，下限 250 毫秒） |
+| `octavia://devices/{id}/live` | 该设备全部点位最新值 | 变化时，按订阅者声明的最小间隔合并（默认 1 秒，下限 250 毫秒；在 URI 上用 `?minIntervalMs=` 声明），通知的 `_meta.points` 只含变化的点 |
 | `octavia://alarms/active` | 活动报警 | 变化时 |
 | `octavia://events/recent` | 最近 500 个事件 | 新事件时 |
 | `octavia://config/current` | 当前配置 | 应用或回滚后 |

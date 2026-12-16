@@ -10,7 +10,7 @@ type Client = StorageClient<tonic::transport::Channel>;
 
 pub(super) struct Instance {
     pub config: Storage,
-    host: Arc<SidecarSupervisor>,
+    pub(super) host: Arc<SidecarSupervisor>,
     writer: Writer,
     task: Consumer,
     client: Arc<RwLock<Option<Client>>>,

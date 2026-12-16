@@ -9,7 +9,7 @@ mod storage;
 mod storage_policy;
 mod wal;
 pub use wal::StorageStats;
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct CoreStats {
     pub devices: HashMap<String, DeviceStats>,
     pub storage: HashMap<String, StorageStats>,
@@ -106,7 +106,7 @@ impl Bus {
         }
     }
 }
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize)]
 pub struct Stats {
     pub reads: u64,
     pub failures: u64,
@@ -115,6 +115,7 @@ pub struct Stats {
     pub last_error: Option<String>,
     pub p50: Duration,
     pub p99: Duration,
+    #[serde(skip)]
     window: VecDeque<Duration>,
 }
 impl Stats {
@@ -143,7 +144,7 @@ impl Stats {
         s
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize)]
 pub enum State {
     #[default]
     Disconnected,
@@ -152,7 +153,7 @@ pub enum State {
     Degraded,
     Backoff,
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct DeviceStats {
     pub operators: HashMap<String, Stats>,
     pub state: State,
@@ -313,6 +314,9 @@ impl Core {
         if let Some(mut d) = self.devices.remove(id) {
             d.task.abort();
             let _ = (&mut d.task).await;
+            // Dropping the supervisor aborts its JoinSet asynchronously. Wait for
+            // every scan to finish publishing before removing storage policies.
+            d.groups.closed().await;
             if let Some(ch) = d.host.channel() {
                 let _ = timeout(
                     Duration::from_secs(3),
@@ -488,6 +492,7 @@ impl Core {
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();
                 let device = DeviceTask {
+                    groups: rx,
                     alarms: self.alarms.clone(),
                     pipeline: self.pipeline.clone(),
                     cache: self.cache.clone(),
@@ -500,7 +505,7 @@ impl Core {
                     params: serde_json::json!(params).to_string(),
                     subscribe,
                 };
-                let task = tokio::spawn(Arc::new(device).run(rx));
+                let task = tokio::spawn(Arc::new(device).run());
                 self.devices.insert(
                     d.id,
                     Running {
@@ -514,6 +519,42 @@ impl Core {
             }
         }
         self.hosts.retain(|k, _| keys.values().any(|v| v == k));
+        Ok(())
+    }
+}
+
+impl Core {
+    pub fn emit(&self, event: Event) {
+        self.events.publish(event)
+    }
+    pub fn supervisors(&self) -> impl Iterator<Item = (&str, &SidecarSupervisor)> {
+        self.hosts
+            .iter()
+            .map(|(id, h)| (id.as_str(), h.as_ref()))
+            .chain(
+                self.storage
+                    .iter()
+                    .map(|s| (s.config.id.as_str(), s.host.as_ref())),
+            )
+    }
+    pub fn catalog(&self) -> Arc<PluginCatalog> {
+        self.catalog.clone()
+    }
+    pub async fn write(&self, device: &str, point: PointRef, value: Value) -> anyhow::Result<()> {
+        let ch = self
+            .devices
+            .get(device)
+            .and_then(|d| d.host.channel())
+            .ok_or_else(|| anyhow::anyhow!("device unavailable"))?;
+        timeout(
+            Duration::from_secs(5),
+            DriverClient::new(ch).write(WriteRequest {
+                device_id: device.into(),
+                point: Some(point),
+                value: Some(value.into()),
+            }),
+        )
+        .await??;
         Ok(())
     }
 }
