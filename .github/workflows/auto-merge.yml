@@ -1,0 +1,56 @@
+name: Auto-merge labeled PRs
+
+# 每天北京时间 22:17 运行一次；也可以在 Actions 页面手动触发。
+on:
+  schedule:
+    - cron: "17 14 * * *" # UTC 14:17 = 北京时间 22:17
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      LABEL: auto-merge
+      BASE: main
+    steps:
+      - name: Merge open PRs labeled "auto-merge"
+        run: |
+          set -euo pipefail
+          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&per_page=100" \
+            --jq ".[] | select(.draft == false) | select(any(.labels[]; .name == \"$LABEL\")) | .number")
+          if [ -z "$prs" ]; then
+            echo "没有带 $LABEL 标签的可合并 PR。"
+            exit 0
+          fi
+          failed=0
+          for n in $prs; do
+            # mergeable 由 GitHub 异步计算，可能需要等几秒
+            mergeable=null
+            for i in 1 2 3 4 5; do
+              mergeable=$(gh api "repos/$REPO/pulls/$n" --jq '.mergeable')
+              [ "$mergeable" != "null" ] && break
+              sleep 5
+            done
+            if [ "$mergeable" != "true" ]; then
+              echo "::warning::PR #$n 有冲突或状态未知（mergeable=$mergeable），跳过。"
+              continue
+            fi
+            echo "合并 PR #$n ..."
+            if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge >/dev/null; then
+              echo "PR #$n 已合并。"
+            else
+              echo "::error::PR #$n 合并失败。"
+              failed=1
+            fi
+          done
+          exit $failed
