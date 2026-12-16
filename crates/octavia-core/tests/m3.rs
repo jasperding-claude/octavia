@@ -31,7 +31,7 @@ fn setup() -> (tempfile::TempDir, PluginCatalog) {
                 "build",
                 "-p",
                 "octavia-driver-simulator",
-                "--message-format=json",
+                "--message-format=json-render-diagnostics",
             ])
             .args((!cfg!(debug_assertions)).then_some("--release"))
             .output()

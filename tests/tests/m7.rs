@@ -27,14 +27,15 @@ async fn bin(name: &str) -> PathBuf {
             let result = std::process::Command::new(env!("CARGO"))
                 .args([
                     "build",
-                    "-p",
-                    "octavia-engine",
-                    "-p",
-                    "octavia-cli",
-                    "-p",
-                    "octavia-storage-sqlite",
-                    "--message-format=json",
+                    // Examples activate dev-dependencies like the workspace test build.
+                    "--workspace",
+                    "--bins",
+                    "--examples",
+                    "--features",
+                    "octavia-core/test-hooks",
+                    "--message-format=json-render-diagnostics",
                 ])
+                .args((!cfg!(debug_assertions)).then_some("--release"))
                 .output()
                 .unwrap();
             assert!(
@@ -45,6 +46,7 @@ async fn bin(name: &str) -> PathBuf {
             String::from_utf8_lossy(&result.stdout)
                 .lines()
                 .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+                .filter(|v| v["target"]["name"] == "octavia-engine")
                 .find_map(|v| v["executable"].as_str().map(PathBuf::from))
                 .unwrap()
                 .parent()

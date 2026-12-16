@@ -36,7 +36,7 @@ async fn setup(alarm: bool) -> tempfile::TempDir {
                     "build",
                     "-p",
                     "octavia-storage-sqlite",
-                    "--message-format=json",
+                    "--message-format=json-render-diagnostics",
                 ])
                 .args((!cfg!(debug_assertions)).then_some("--release"))
                 .output()
