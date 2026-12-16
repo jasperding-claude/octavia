@@ -60,6 +60,7 @@ impl Group {
     }
 }
 pub(super) struct DeviceTask {
+    pub pipeline: pipeline::Pipeline,
     pub cache: Cache,
     pub id: String,
     pub host: Arc<SidecarSupervisor>,
@@ -185,6 +186,7 @@ impl DeviceTask {
                                         _ => Value::F64(0.),
                                     });
                                 self.bus.publish(Sample {
+                                    flags: 0,
                                     point: p.handle,
                                     source_ts: ts,
                                     server_ts: ts,
@@ -243,10 +245,19 @@ impl DeviceTask {
                         };
                         let n = batch.samples.len();
                         let ts = now();
+                        let mut samples = Vec::with_capacity(n);
                         for raw in batch.samples {
                             let mut s = Sample::try_from(raw)
                                 .map_err(|e| Status::data_loss(e.to_string()))?;
                             s.server_ts = ts;
+                            samples.push(s)
+                        }
+                        for s in self
+                            .pipeline
+                            .process(&self.id, samples)
+                            .await
+                            .map_err(|e| Status::internal(e.to_string()))?
+                        {
                             self.bus.publish(s)
                         }
                         Ok(n)

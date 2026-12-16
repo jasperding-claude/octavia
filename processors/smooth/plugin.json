@@ -1,0 +1,19 @@
+{
+  "id": "octavia.processor.smooth",
+  "version": "0.1.0",
+  "kind": "processor",
+  "sdk": "^0.1",
+  "runtime": "wasm",
+  "entry": {
+    "module": "smooth.wasm"
+  },
+  "platforms": [
+    "linux-x64",
+    "linux-arm64",
+    "win-x64",
+    "win-arm64",
+    "macos-x64",
+    "macos-arm64"
+  ],
+  "edition": "community"
+}

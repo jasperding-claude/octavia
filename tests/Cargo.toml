@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 
 [dev-dependencies]
+octavia-core={path="../crates/octavia-core"}
+octavia-config={path="../crates/octavia-config"}
 octavia-sdk = { path = "../crates/octavia-sdk" }
 octavia-plugin-host = { path = "../crates/octavia-plugin-host" }
 anyhow.workspace = true

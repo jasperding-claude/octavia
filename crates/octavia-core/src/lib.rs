@@ -1,6 +1,7 @@
 //! One supervisor per resolved driver version across channels, one session per device.
 //! Set device params.mode to "subscribe" for push delivery per scan period.
 //! Pass validated documents and their corresponding config plans.
+pub mod pipeline;
 mod scan;
 use octavia_config::{Action, ChangePlan, ConfigDocument};
 use octavia_plugin_host::{PluginCatalog, SidecarSupervisor};
@@ -31,6 +32,8 @@ use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Pipeline(#[from] anyhow::Error),
     #[error("driver unavailable: {0}")]
     Driver(String),
     #[error(transparent)]
@@ -131,12 +134,15 @@ pub enum State {
 }
 #[derive(Default)]
 pub struct DeviceStats {
+    pub operators: HashMap<String, Stats>,
     pub state: State,
     pub total: Stats,
     pub groups: HashMap<String, Stats>,
 }
 #[derive(Clone)]
 pub struct Options {
+    pub shards: usize,
+    pub limits: octavia_plugin_host::wasm::Limits,
     pub cache_capacity: usize,
     pub initial_backoff: Duration,
     pub max_backoff: Duration,
@@ -146,6 +152,8 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            shards: std::thread::available_parallelism().map_or(1, usize::from),
+            limits: Default::default(),
             cache_capacity: 65536,
             initial_backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(60),
@@ -176,12 +184,13 @@ impl Drop for Running {
     }
 }
 pub struct Core {
+    pub pipeline: pipeline::Pipeline,
     pub bus: Bus,
     cache: Cache,
     handles: HashMap<String, u32>,
     devices: HashMap<String, Running>,
     hosts: HashMap<String, Arc<SidecarSupervisor>>,
-    catalog: PluginCatalog,
+    catalog: Arc<PluginCatalog>,
     path: PathBuf,
     options: Options,
     events: mpsc::UnboundedSender<Event>,
@@ -213,7 +222,14 @@ impl Core {
                 }
             }
         });
+        let catalog = Arc::new(catalog);
         let mut core = Self {
+            pipeline: pipeline::Pipeline::new(
+                catalog.clone(),
+                options.shards,
+                options.limits,
+                tx.clone(),
+            ),
             bus,
             cache,
             handles: HashMap::new(),
@@ -241,6 +257,7 @@ impl Core {
                 (
                     id.clone(),
                     DeviceStats {
+                        operators: self.pipeline.stats(id),
                         state: s.state,
                         total: s.total.snapshot(),
                         groups: s
@@ -368,6 +385,23 @@ impl Core {
                 reconnect.insert(id.clone());
             }
         }
+        for d in doc.channels.iter().flat_map(|c| &c.devices) {
+            if !self.devices.contains_key(&d.id)
+                || rebuild.contains(&d.id)
+                || reconnect.contains(&d.id)
+            {
+                self.pipeline
+                    .configure(
+                        d.id.clone(),
+                        d.points
+                            .iter()
+                            .map(|p| (handles[&p.id], p.pipeline.clone()))
+                            .collect(),
+                        doc.pipeline_templates.clone(),
+                    )
+                    .await?;
+            }
+        }
         for id in reconnect {
             self.stop_device(&id).await
         }
@@ -417,6 +451,7 @@ impl Core {
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();
                 let device = DeviceTask {
+                    pipeline: self.pipeline.clone(),
                     cache: self.cache.clone(),
                     id: d.id.clone(),
                     host: host.clone(),
@@ -455,6 +490,7 @@ mod tests {
         let oldest = bus.subscribe(1, Policy::TryOrCount);
         for point in 1..4 {
             bus.publish(Sample {
+                flags: 0,
                 point,
                 source_ts: 0,
                 server_ts: 0,

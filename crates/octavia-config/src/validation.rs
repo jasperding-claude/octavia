@@ -129,6 +129,14 @@ impl Checks<'_> {
                 let schema = self
                     .catalog
                     .params_schema(&p.id, &p.req)
+                    .or_else(|| {
+                        if key == "use" && !p.id.contains('.') {
+                            self.catalog
+                                .params_schema(&format!("octavia.processor.{}", p.id), &p.req)
+                        } else {
+                            None
+                        }
+                    })
                     .ok_or_else(|| format!("missing plugin {}", p.id))?;
                 jsonschema::validator_for(&schema).map_err(|e| e.to_string())
             });

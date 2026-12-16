@@ -264,6 +264,7 @@ impl Session {
             };
             samples.push(
                 Sample {
+                    flags: 0,
                     point: p.handle,
                     source_ts: ts,
                     server_ts: 0,

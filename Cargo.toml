@@ -40,3 +40,4 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
+wasmtime = {version="=39.0.1",default-features=false,features=["component-model","runtime","cranelift","std"]}
