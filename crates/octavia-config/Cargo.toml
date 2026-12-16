@@ -1,0 +1,22 @@
+[package]
+name = "octavia-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+serde_norway = "0.9"
+schemars = "1"
+jsonschema = { version = "0.37", default-features = false }
+semver = "1"
+humantime = "2"
+serde_path_to_error = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

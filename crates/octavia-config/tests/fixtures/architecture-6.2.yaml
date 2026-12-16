@@ -1,0 +1,23 @@
+version: 42
+node: { id: line3-edge-01, site: "挤压车间" }
+channels:
+  - id: plc-bus
+    driver: octavia.driver.modbus@2.x
+    params: { mode: tcp, host: 192.168.1.10, port: 502 }
+    devices:
+      - id: press-01
+        unitId: 1
+        scanGroups: { fast: 100ms, slow: 5s }
+        points:
+          - id: p_7f3a
+            name: 主缸压力
+            address: "40001"
+            type: float32
+            unit: MPa
+            scan: fast
+            pipeline: [ { use: scale, k: 0.1 }, { use: tpl/pressure-clean }, { use: alarm, hh: 28, h: 25 } ]
+            storage: { mode: on-change, deadband: 0.05 }
+sinks:
+  - { id: mqtt-main, plugin: octavia.sink.mqtt@1.x, params: { broker: "tls://10.0.0.5:8883" } }
+storage:
+  - { id: local, plugin: octavia.storage.sqlite@1.x, retention: 7d }
