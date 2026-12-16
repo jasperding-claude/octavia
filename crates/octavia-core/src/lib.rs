@@ -475,6 +475,7 @@ impl Core {
                             address: p.address.clone(),
                             name: p.name.clone(),
                             data_type: p.data_type.clone(),
+                            length: p.length,
                         })
                         .collect();
                     if !points.is_empty() {
@@ -488,6 +489,7 @@ impl Core {
                 let mut params = c.params.clone();
                 params.extend(d.extra);
                 params.extend(d.params);
+                params.insert("write".into(), serde_json::json!(d.write));
                 let subscribe = params.get("mode").is_some_and(|v| v == "subscribe");
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();

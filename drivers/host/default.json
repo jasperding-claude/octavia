@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "node": {
+    "id": "test"
+  },
+  "channels": [
+    {
+      "id": "machine",
+      "driver": "octavia.driver.host",
+      "devices": [
+        {
+          "id": "host",
+          "scanGroups": {
+            "normal": "5s"
+          },
+          "points": [
+            {
+              "id": "cpu_usage",
+              "name": "cpu.usage",
+              "address": "cpu.usage",
+              "type": "float",
+              "scan": "normal"
+            },
+            {
+              "id": "mem_total",
+              "name": "mem.total",
+              "address": "mem.total",
+              "type": "int64",
+              "scan": "normal"
+            },
+            {
+              "id": "mem_used",
+              "name": "mem.used",
+              "address": "mem.used",
+              "type": "int64",
+              "scan": "normal"
+            },
+            {
+              "id": "mem_usage",
+              "name": "mem.usage",
+              "address": "mem.usage",
+              "type": "float",
+              "scan": "normal"
+            },
+            {
+              "id": "swap_usage",
+              "name": "swap.usage",
+              "address": "swap.usage",
+              "type": "float",
+              "scan": "normal"
+            },
+            {
+              "id": "uptime",
+              "name": "uptime",
+              "address": "uptime",
+              "type": "int64",
+              "scan": "normal"
+            },
+            {
+              "id": "process_count",
+              "name": "process.count",
+              "address": "process.count",
+              "type": "int64",
+              "scan": "normal"
+            },
+            {
+              "id": "host_source",
+              "name": "host.source",
+              "address": "host.source",
+              "type": "string",
+              "scan": "normal"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

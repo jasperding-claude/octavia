@@ -1,0 +1,16 @@
+{
+  "id": "octavia.driver.mqtt-sub",
+  "version": "0.1.0",
+  "kind": "driver",
+  "sdk": "^0.1",
+  "runtime": "sidecar",
+  "entry": {
+    "exec": "octavia-driver-mqtt-sub"
+  },
+  "platforms": [
+    "linux-x64",
+    "linux-arm64",
+    "win-x64"
+  ],
+  "edition": "community"
+}

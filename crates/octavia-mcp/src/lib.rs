@@ -466,6 +466,7 @@ impl Node {
                         handle: c.handle(id).context("unknown handle")?,
                         name: p.name.clone(),
                         data_type: p.data_type.clone(),
+                        length: p.length,
                     },
                     value,
                 )

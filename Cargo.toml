@@ -9,6 +9,9 @@ members = [
     "crates/octavia-engine",
     "crates/octavia-cli",
     "drivers/simulator",
+    "drivers/mqtt-sub",
+    "drivers/modbus",
+    "drivers/host",
     "storage/sqlite",
     "tests",
 ]

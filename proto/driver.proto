@@ -26,6 +26,7 @@ message PointRef {
   string address = 2; // Protocol address
   string data_type = 3; // Protocol type name
   string name = 4; // Display name
+  optional uint32 length = 5; // String length in registers
 }
 
 message Validation {

@@ -264,6 +264,7 @@ M0 定稿时补充的约定（以 `proto/` 为准）：
 - `OpenSession` 的参数是 `device_id` 与设备配置 JSON（`params_json`）。
 - 事件类型与严重度枚举的 0 值是 `UNSPECIFIED`，转换时未指定的值报错。
 - 生成代码通过 `octavia_sdk::proto::{common, driver, storage, sink}` 引用。
+- M8 补充：`PointRef` 增加可选字段 `length`（`string` 类型点位的长度，单位为寄存器数），向后兼容。
 
 相对 PoC 的 `driver.proto`：值改为 `Value` 联合类型；增加 `Write`、`Subscribe`、`ValidateAddress`、`Health`；`Describe` 增加 `max_batch`、`sdk_version`。
 
@@ -321,6 +322,7 @@ Modbus 地址格式（兼容原型的 `40001` 写法）：
 - 五位或六位 Modicon 地址，首位决定区域：`0xxxx` 线圈（读 FC1，写 FC5/15）、`1xxxx` 离散输入（FC2，只读）、`3xxxx` 输入寄存器（FC4，只读）、`4xxxx` 保持寄存器（读 FC3，写 FC6/16）。偏移 = 地址 − 区域起点（如 `40001` → 保持寄存器 0）。六位写法（`400001`）用于偏移超过 9999 的寄存器。
 - 位访问：`40001.3` 表示保持寄存器 0 的第 3 位（0 = 最低位），只读。
 - 点位 `type`：`bool`、`int16`、`uint16`、`int32`、`uint32`、`float32`、`int64`、`uint64`、`float64`、`string`（`string` 需要 `length`，单位为寄存器数）。多寄存器类型的字序由设备参数 `wordOrder: big | little`（默认 `big`，即高字在前）决定，字节序固定为大端。
+- 值的映射：`Value` 没有无符号 64 位和数组类型，`uint64` 超出 `i64` 范围时以十进制字符串输出；多线圈写（FC15）的值用 JSON 布尔数组字符串表示，如 `"[true,false,true]"`。
 - 批量合并：同一扫描组、同一区域、地址连续或间隔不超过 `maxGap`（设备参数，默认 8 个寄存器）的点位合并为一次读，单次不超过协议上限（寄存器 125、线圈 2000）。
 
 OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项：订阅、Basic256Sha256、断线重连、读 1000 个节点的耗时。
@@ -343,6 +345,12 @@ OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项
 - QoS 0/1、保留消息、遗嘱（引擎离线）、TLS（CA、客户端证书）、用户名密码。
 - 断线缓存：sidecar 内的磁盘队列，容量可配，恢复后按序补发；队列写满丢最旧并上报。
 - 事件（报警等）发布到 `{prefix}/{node}/events`。
+- 消息格式（原型发布的消息样本不在本仓库，先按下述定义实现；拿到原型样本后再比对、补齐字段）：
+  - 设备批量 `{prefix}/{node}/{device}`：`{"node":"line3-edge-01","device":"press-01","ts":1765880000000,"points":[{"id":"p_7f3a","name":"主缸压力","unit":"MPa","value":21.5,"quality":"good","qualityCode":0,"ts":1765880000000}]}`。一次采集批次中同一设备的样本合成一条消息。
+  - 逐点位 `{prefix}/{node}/{device}/{point}`：上面 `points` 数组里的单个对象，外加 `node`、`device`。
+  - `value` 按值类型输出为 JSON 数字、布尔或字符串；`NaN`、`±Inf` 输出为 `null`。`quality` 是 `good` / `uncertain` / `bad`，`qualityCode` 是完整的 16 位质量码。`ts` 是源时间戳（毫秒）。
+  - 事件 `{prefix}/{node}/events`：`{"id","ts","kind","source","severity","payload"}`，`kind`、`severity` 用小写英文名。
+  - `name`、`unit` 可按输出实例参数 `fields` 关闭（对应原型的 `outputTag` / `outputTagCn`）。
 
 ## 9. MCP Server（octavia-mcp）
 

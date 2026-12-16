@@ -115,6 +115,8 @@ pub struct Point {
     pub address: String,
     #[serde(rename = "type")]
     pub data_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<u32>,
     pub unit: Option<String>,
     pub scan: String,
     #[serde(default)]
@@ -166,6 +168,7 @@ struct Generator {
     address_start: u64,
     #[serde(rename = "type")]
     data_type: String,
+    length: Option<u32>,
     scan: String,
     #[serde(default)]
     pipeline: Vec<Step>,
@@ -199,6 +202,7 @@ fn expand<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
                         name: format!("{}{n}", g.name_prefix),
                         address: address.to_string(),
                         data_type: g.data_type.clone(),
+                        length: g.length,
                         scan: g.scan.clone(),
                         pipeline: g.pipeline.clone(),
                         storage: g.storage,
