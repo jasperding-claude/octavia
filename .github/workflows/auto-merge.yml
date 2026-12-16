@@ -1,11 +1,17 @@
 name: Auto-merge labeled PRs
 
-# 每 10 分钟运行一次：按创建顺序合并带 auto-merge 标签且 CI 通过的 PR，再删除已合并 PR 的分支。
+# 按创建顺序合并带 auto-merge 标签且 CI 通过的 PR，再删除已合并 PR 的分支。
 # 前面的 PR 没合并（CI 未通过、CI 未跑完、有冲突、草稿），后面的都不合并，等下次运行。
-# 也可以在 Actions 页面手动触发。
+# 触发时机：CI 跑完、PR 打上标签时立即运行；定时任务兜底；也可以在 Actions 页面手动触发。
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # 只读取 PR 信息、调用 API，不检出也不运行 PR 的代码
+  pull_request_target:
+    types: [labeled]
   schedule:
-    - cron: "*/10 * * * *" # 每 10 分钟（GitHub 高峰期可能延迟或跳过个别运行）
+    - cron: "*/10 * * * *" # 兜底；GitHub 高峰期可能延迟或跳过个别运行
   workflow_dispatch:
 
 permissions:

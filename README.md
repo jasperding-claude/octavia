@@ -3,7 +3,7 @@
 
 ## 自动合并
 
-给目标分支为 `main` 的 PR 打上 `auto-merge` 标签，`.github/workflows/auto-merge.yml` 会每 10 分钟按创建顺序合并：只合并 CI 全部通过、无冲突、非草稿的 PR；排在前面的 PR 没合并时，后面的 PR 都不合并。合并后删除已合并 PR 的源分支。也可以在 Actions 页面手动运行该 workflow。
+给目标分支为 `main` 的 PR 打上 `auto-merge` 标签，`.github/workflows/auto-merge.yml` 会在 CI 跑完或 PR 打上标签时（另有每 10 分钟的定时兜底）按创建顺序合并：只合并 CI 全部通过、无冲突、非草稿的 PR；排在前面的 PR 没合并时，后面的 PR 都不合并。合并后删除已合并 PR 的源分支。也可以在 Actions 页面手动运行该 workflow。
 
 ## 开发
 
