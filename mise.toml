@@ -1,0 +1,4 @@
+# 开发工具版本。Rust 不在这里：版本以 rust-toolchain.toml 为准，由 rustup 安装。
+[tools]
+dotnet = "10"     # C# 驱动宿主
+python = "3.13"   # bench/ 下的压测与工具脚本

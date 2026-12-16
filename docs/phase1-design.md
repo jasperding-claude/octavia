@@ -41,6 +41,8 @@
 ```text
 octavia/
 ├── Cargo.toml                 # 工作区
+├── rust-toolchain.toml        # Rust 版本与编译目标
+├── mise.toml                  # .NET、Python 版本
 ├── proto/                     # gRPC 契约：common / driver / storage / sink
 ├── wit/                       # Wasm 算子接口 octavia:processor@1.0.0
 ├── crates/
@@ -63,7 +65,12 @@ octavia/
 
 公共约定：
 
-- Rust 版本固定在 `rust-toolchain.toml`；`cargo clippy -D warnings` 与 `cargo fmt --check` 进 CI。
+- 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
+  - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
+  - `mise.toml`：.NET SDK（C# 驱动宿主）与 Python（压测和工具脚本）。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 在这里加 Flutter。
+  - 新环境的准备步骤：装好 rustup 与 mise，在仓库根目录执行 `mise trust && mise install`。
+  - protoc 不需要安装，构建脚本用 `protoc-bin-vendored` 自带。Mosquitto、socat、OPC UA 测试服务器等集成测试依赖用 Docker 或系统包管理器安装，不交给 mise。
+- `cargo clippy -D warnings` 与 `cargo fmt --check` 进 CI。
 - 错误类型：库用 `thiserror`，可执行程序用 `anyhow`；日志用 `tracing`，默认 JSON 格式写入文件并按大小滚动。
 - 每个 crate 有单元测试；跨进程行为（sidecar 崩溃、断线、配置应用）放在 `tests/` 的集成测试里。
 
