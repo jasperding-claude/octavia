@@ -1,8 +1,10 @@
 [package]
 name = "octavia-core"
+description = "Octavia 内核：注册表、调度器、实时总线、管线执行器、报警、事件、写前缓冲"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+publish = false
 
 [lints]
 workspace = true

@@ -57,9 +57,9 @@ octavia/
 │   ├── modbus/  opcua/  mqtt-sub/  simulator/  host/
 ├── storage/sqlite/
 ├── sinks/mqtt/
-├── processors/                # 10 个官方算子，各自一个 crate，编译为 Wasm 组件
+├── processors/                # 10 个官方算子，各自一个 crate，编译为 Wasm 组件（单独的 Cargo 工作区；M0 只有验证工具链的 passthrough）
 ├── dotnet/DriverHost/         # C# 驱动宿主（从 poc 迁移并产品化）
-├── tests/                     # 跨进程集成测试与浸泡测试脚本
+├── tests/                     # 跨进程集成测试与浸泡测试脚本（crate octavia-tests）
 └── poc/                       # 冻结
 ```
 
@@ -251,6 +251,14 @@ gRPC（`proto/`，包名 `octavia.*.v1`）：
 | `storage.proto` | `Storage` | `Describe`、`Open`、`WriteBatch`（返回已持久化的序号）、`Query`（含降采样参数）、`QueryEvents`、`Retain` |
 | `sink.proto` | `Sink` | `Describe`、`Open`、`Publish`（批次 + 事件）、`Health` |
 
+M0 定稿时补充的约定（以 `proto/` 为准）：
+
+- 质量码在协议里是 `Quality { uint32 bits }`，只用低 16 位（protobuf 没有 16 位整数）；高 2 位为 3 或超出 16 位的值，转换成 SDK 的 `Quality` 时报错。子码常量在 `octavia-sdk` 的 `Quality` 里，按 1–8 编号。
+- 驱动返回的采样只带点位句柄。存储与输出需要永久身份，由引擎在批次里给出：`storage.proto` 的 `StoredSample` 带 `point_id`，`sink.proto` 的 `SinkSample` 带 `device_id` 与 `point_id`（MQTT 输出用它们拼话题）。
+- `OpenSession` 的参数是 `device_id` 与设备配置 JSON（`params_json`）。
+- 事件类型与严重度枚举的 0 值是 `UNSPECIFIED`，转换时未指定的值报错。
+- 生成代码通过 `octavia_sdk::proto::{common, driver, storage, sink}` 引用。
+
 相对 PoC 的 `driver.proto`：值改为 `Value` 联合类型；增加 `Write`、`Subscribe`、`ValidateAddress`、`Health`；`Describe` 增加 `max_batch`、`sdk_version`。
 
 WIT（`wit/processor.wit`）：
@@ -260,7 +268,7 @@ package octavia:processor@1.0.0;
 
 world processor {
   record sample { point: u32, ts: s64, value: f64, quality: u16 }
-  record output { value: f64, quality: u16, keep: bool, flags: u32 }
+  record output { value: f64, quality: u16, keep: bool, %flags: u32 }
 
   export describe: func() -> string;                        // 名称、版本、参数 JSON Schema
   export configure: func(point: u32, params: string) -> result<_, string>;
@@ -270,7 +278,7 @@ world processor {
 }
 ```
 
-`keep: false` 表示该样本被过滤（如死区内未变化）；`flags` 由报警算子用来输出各级限值的越限位。
+`keep: false` 表示该样本被过滤（如死区内未变化）；`flags` 由报警算子用来输出各级限值的越限位。`flags` 是 WIT 关键字，在 `.wit` 文件里写作 `%flags`，生成的 Rust 字段名仍是 `flags`。
 
 ### 6.5 官方算子
 
@@ -423,6 +431,8 @@ M8 只依赖 M3，可以和 M4–M7 交错进行。
 - 每个里程碑开始前，我（Claude）把本文对应小节拆成交给 Codex 的任务说明：要改的 crate、接口、要写的单元测试、验收用例编号。
 - Codex 实现代码和单元测试；我按验收文档逐条执行自动化用例并审查代码，未通过的退回修改。
 - 需要真实硬件的用例（验收文档里标为「现场」）由你执行，我准备步骤和记录表。
+- 一个里程碑同一时间只由一个会话负责，开工前先确认没有别的会话或打开的 PR 在做同一个里程碑，避免两套实现互相冲突。
+- 开 PR 前先把最新的 `main` 合入工作分支，解决冲突并重新通过构建、测试和验收后再提交；带 `auto-merge` 标签的 PR 按创建顺序自动合并，有冲突的会被跳过。
 
 ## 13. 待确认问题
 

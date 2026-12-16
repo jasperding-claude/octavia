@@ -1,0 +1,28 @@
+[package]
+name = "octavia-tests"
+description = "跨进程集成测试：sidecar 脚手架、插件宿主与 sidecar 监管"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+octavia-sdk = { path = "../crates/octavia-sdk" }
+octavia-plugin-host = { path = "../crates/octavia-plugin-host" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+base64 = "0.22"
+ed25519-dalek = "2"
+rand = "0.8"
+sysinfo = "0.37"
+tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.30", features = ["signal"] }

@@ -1,6 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["drivers/simulator", "crates/octavia-core", "crates/octavia-sdk", "crates/octavia-config", "crates/octavia-plugin-host"]
+members = [
+    "crates/octavia-sdk",
+    "crates/octavia-config",
+    "crates/octavia-plugin-host",
+    "crates/octavia-core",
+    "crates/octavia-mcp",
+    "crates/octavia-engine",
+    "crates/octavia-cli",
+    "drivers/simulator",
+    "tests",
+]
 exclude = ["poc", "processors"]
 
 [workspace.package]
