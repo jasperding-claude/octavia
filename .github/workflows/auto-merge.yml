@@ -1,6 +1,7 @@
 name: Auto-merge labeled PRs
 
-# 每小时整点运行一次；也可以在 Actions 页面手动触发。
+# 每小时整点运行一次：合并带 auto-merge 标签的 PR，再删除已合并 PR 的分支。
+# 也可以在 Actions 页面手动触发。
 on:
   schedule:
     - cron: "0 * * * *" # 每小时整点（GitHub 高峰期可能延迟几分钟）
@@ -54,3 +55,31 @@ jobs:
             fi
           done
           exit $failed
+
+      - name: Delete branches of merged PRs
+        if: always()
+        run: |
+          set -euo pipefail
+          # 已合并 PR 的源分支：只删本仓库的分支，跳过 main；
+          # 分支在合并后又有新提交，或仍有打开的 PR 用它，都不删。
+          open_refs=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref' | sort -u)
+          gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" \
+            --jq ".[] | select(.merged_at != null) | select(.head.repo.full_name == \"$REPO\") | \"\(.head.ref) \(.head.sha) \(.number)\"" |
+          while read -r ref sha n; do
+            # 同一分支有多个已合并 PR 时，只看最近的那个
+            grep -qxF "$ref" <<<"${seen:-}" && continue
+            seen="${seen:-}"$'\n'"$ref"
+            [ "$ref" = "$BASE" ] && continue
+            grep -qxF "$ref" <<<"$open_refs" && { echo "跳过 $ref：仍有打开的 PR。"; continue; }
+            enc=$(jq -rn --arg r "$ref" '$r|@uri')
+            cur=$(gh api "repos/$REPO/branches/$enc" --jq '.commit.sha' 2>/dev/null) || continue  # 分支已不存在
+            if [ "$cur" != "$sha" ]; then
+              echo "跳过 $ref：PR #$n 合并后又有新提交。"
+              continue
+            fi
+            if gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" >/dev/null; then
+              echo "已删除分支 $ref（PR #$n 已合并）。"
+            else
+              echo "::warning::删除分支 $ref 失败。"
+            fi
+          done
