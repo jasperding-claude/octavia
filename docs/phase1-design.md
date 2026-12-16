@@ -13,7 +13,7 @@
 | 内核 | 点位注册表、多扫描组调度器、设备连接状态机、实时总线、最新值缓存、报警状态机、事件总线、写前缓冲、看门狗 | 4.2、4.3、4.6、10.2 |
 | 插件宿主 | 本地插件目录发现、`plugin.json` 清单、签名校验、sidecar 进程管理（本机套接字）、Wasm 运行时、算子单独重载 | 5.2、5.3 |
 | 配置服务 | YAML/JSON 配置文档、JSON Schema 校验、版本历史、「校验 → 预演 → 应用」、差异、回滚 | 6.2 |
-| 驱动 | Modbus TCP/RTU、OPC UA 客户端、MQTT 订阅、设备仿真器（Rust sidecar）；C# 驱动宿主产品化 | 4.2、14 |
+| 驱动 | Modbus TCP/RTU、OPC UA 客户端、MQTT 订阅、设备仿真器、本机监控（Rust sidecar）；C# 驱动宿主产品化 | 4.2、14 |
 | 算子 | 官方 Wasm 算子 10 种（见 6.5）、管线模板 | 4.3 |
 | 存储 | SQLite 存储 sidecar、点位级存储策略、查询降采样、保留期 | 4.4 |
 | 输出 | MQTT Sink sidecar：双层话题、QoS、保留、遗嘱、TLS、断线补发 | 4.5 |
@@ -54,7 +54,7 @@ octavia/
 │   ├── octavia-engine/        # 可执行程序：组装、服务模式、启动顺序
 │   └── octavia-cli/           # 命令行 octavia（MCP 客户端）
 ├── drivers/
-│   ├── modbus/  opcua/  mqtt-sub/  simulator/
+│   ├── modbus/  opcua/  mqtt-sub/  simulator/  host/
 ├── storage/sqlite/
 ├── sinks/mqtt/
 ├── processors/                # 10 个官方算子，各自一个 crate，编译为 Wasm 组件
@@ -297,6 +297,7 @@ world processor {
 | `octavia.driver.opcua` | 先评估 async-opcua，订阅或安全策略覆盖不足时改为封装 open62541 | 浏览不做；按 NodeId 读、写；订阅（监视项 + 采样间隔）；安全策略 None 与 Basic256Sha256；用户名密码与匿名登录 |
 | `octavia.driver.mqtt-sub` | rumqttc | 订阅话题，按配置的 JSON 路径把载荷映射到点位；支持 TLS |
 | `octavia.driver.simulator` | 自行实现 | 架构 4.2 的 8 种波形可叠加；CSV 回放；全部 8 种故障类型；`simulator.inject_fault` 经 `Write` 通道下发到 sidecar |
+| `octavia.driver.host` | sysinfo | 架构 4.2 列出的全部点位；Linux 与 Windows；容器中读 cgroup v1 / v2 限额；拿不到的点位质量为 Bad；默认周期 5 秒；默认配置中启用 |
 | C# 驱动宿主 | .NET 10，从 `poc/dotnet` 迁移 | 驱动工厂登记原型驱动；ReadyToRun 发布；限制 GC 堆（`GCHeapHardLimit`，默认 256 MB）并关闭服务器 GC；只在配置用到时由宿主拉起 |
 
 OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项：订阅、Basic256Sha256、断线重连、读 1000 个节点的耗时。
@@ -332,7 +333,7 @@ OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项
 
 | 工具 | 说明 | 最低角色 |
 | --- | --- | --- |
-| `node.health`、`node.info` | 运行状态、版本、资源、队列、插件进程 | 查看者 |
+| `node.health`、`node.info` | 运行状态、版本、引擎与插件进程资源、队列、数据目录剩余磁盘（内核自监控，始终可用） | 查看者 |
 | `config.get`、`config.history`、`config.diff` | 当前配置、版本列表、两个版本的差异 | 查看者 |
 | `config.validate`、`config.apply`（含 `dryRun`）、`config.rollback` | 校验、应用、回滚 | 工程师 |
 | `device.list`、`device.get`、`point.list` | 设备状态、点位清单 | 查看者 |
@@ -384,7 +385,7 @@ octavia service install|uninstall|start|stop     # 本机，不走 MCP
 
 ## 12. 里程碑
 
-每个里程碑 1–2 周，结束时按验收文档对应小节验收，通过后再开始下一个。工期是一个人配合 AI 的粗估，合计约 15 周（3.5 个月），其中 M10 的 72 小时浸泡和真实设备复测必须在现场完成。
+每个里程碑 1–2 周，结束时按验收文档对应小节验收，通过后再开始下一个。工期是一个人配合 AI 的粗估，合计约 16 周（4 个月），其中 M10 的 72 小时浸泡和真实设备复测必须在现场完成。
 
 | 里程碑 | 内容 | 依赖 | 粗估 |
 | --- | --- | --- | --- |
@@ -396,7 +397,7 @@ octavia service install|uninstall|start|stop     # 本机，不走 MCP
 | M5 报警与事件 | 报警状态机、确认与屏蔽、事件总线、报警快照恢复 | M4 | 1 周 |
 | M6 存储 | 写前缓冲、SQLite sidecar、存储策略、降采样查询、保留期 | M3、M5 | 1.5 周 |
 | M7 MCP 与命令行 | 第 9、10 节全部 | M1–M6 | 1.5 周 |
-| M8 驱动 | Modbus TCP/RTU、OPC UA（含库评估）、MQTT 订阅；C# 驱动宿主产品化 | M3 | 2 周 |
+| M8 驱动 | Modbus TCP/RTU、OPC UA（含库评估）、MQTT 订阅、本机监控；C# 驱动宿主产品化 | M3 | 2.5 周 |
 | M9 MQTT 输出 | 第 8.2 节 | M3、M5 | 1 周 |
 | M10 部署与关口 | 构建与服务安装、真实网关 72 小时浸泡、真实设备复测 | 全部 | 1.5 周 + 浸泡 |
 
