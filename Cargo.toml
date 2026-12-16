@@ -1,6 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["crates/octavia-sdk", "crates/octavia-config", "crates/octavia-plugin-host"]
+members = [
+    "crates/octavia-sdk",
+    "crates/octavia-config",
+    "crates/octavia-plugin-host",
+    "crates/octavia-core",
+    "crates/octavia-mcp",
+    "crates/octavia-engine",
+    "crates/octavia-cli",
+    "tests",
+]
 exclude = ["poc", "processors"]
 
 [workspace.package]

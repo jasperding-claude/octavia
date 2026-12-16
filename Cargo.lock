@@ -1163,6 +1163,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "octavia-cli"
+version = "0.1.0"
+
+[[package]]
 name = "octavia-config"
 version = "0.1.0"
 dependencies = [
@@ -1177,6 +1181,18 @@ dependencies = [
  "tempfile",
  "thiserror",
 ]
+
+[[package]]
+name = "octavia-core"
+version = "0.1.0"
+
+[[package]]
+name = "octavia-engine"
+version = "0.1.0"
+
+[[package]]
+name = "octavia-mcp"
+version = "0.1.0"
 
 [[package]]
 name = "octavia-plugin-host"
@@ -1230,6 +1246,24 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wit-parser",
+]
+
+[[package]]
+name = "octavia-tests"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "ed25519-dalek",
+ "nix",
+ "octavia-plugin-host",
+ "octavia-sdk",
+ "rand",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -14,6 +14,8 @@ async fn ac_m0_04_null_driver_describe() -> anyhow::Result<()> {
     let output = Command::new(env!("CARGO"))
         .args([
             "build",
+            "-p",
+            "octavia-sdk",
             "--example",
             "null_driver",
             "--message-format=json-render-diagnostics",

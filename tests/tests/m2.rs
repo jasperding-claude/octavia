@@ -54,33 +54,35 @@ impl Fixture {
 }
 fn example() -> &'static str {
     static EXE: OnceLock<String> = OnceLock::new();
-    EXE.get_or_init(|| {
-        let out = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "octavia-sdk",
-                "--example",
-                "null_driver",
-                "--message-format=json-render-diagnostics",
-            ])
-            .stderr(std::process::Stdio::inherit())
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .lines()
-            .find_map(|s| {
-                let a: serde_json::Value = serde_json::from_str(s).ok()?;
-                if a["target"]["name"] == "null_driver" {
-                    a["executable"].as_str().map(String::from)
-                } else {
-                    None
-                }
-            })
-            .unwrap()
-    })
+    EXE.get_or_init(|| build_artifact("octavia-sdk", "--example", "null_driver"))
+}
+/// 本测试不在插件所在的包里，`CARGO_BIN_EXE_*` 不可用，改为让 Cargo 构建并给出产物路径。
+fn build_artifact(package: &str, kind: &str, name: &str) -> String {
+    let out = std::process::Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "-p",
+            package,
+            kind,
+            name,
+            "--message-format=json-render-diagnostics",
+        ])
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|s| {
+            let a: serde_json::Value = serde_json::from_str(s).ok()?;
+            if a["target"]["name"] == name {
+                a["executable"].as_str().map(String::from)
+            } else {
+                None
+            }
+        })
+        .unwrap()
 }
 #[test]
 fn ac_m2_01_resolution() {
@@ -387,13 +389,15 @@ fn signing_cli_round_trip() {
     fs::remove_file(dir.join("plugin.sig")).unwrap();
     let key = f.root.path().join("private");
     fs::write(&key, format!("test {}", STANDARD.encode(f.key.to_bytes()))).unwrap();
-    assert!(
-        std::process::Command::new(env!("CARGO_BIN_EXE_octavia-plugin-sign"))
-            .arg(dir)
-            .arg(key)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(std::process::Command::new(build_artifact(
+        "octavia-plugin-host",
+        "--bin",
+        "octavia-plugin-sign"
+    ))
+    .arg(dir)
+    .arg(key)
+    .status()
+    .unwrap()
+    .success());
     assert_eq!(PluginCatalog::scan(f.plugins()).plugins.len(), 1);
 }
