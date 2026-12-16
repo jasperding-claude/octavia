@@ -1,0 +1,61 @@
+syntax = "proto3";
+package octavia.storage.v1;
+
+import "common.proto";
+
+service Storage {
+  rpc Describe(octavia.common.v1.Empty) returns (octavia.common.v1.PluginInfo);
+  rpc Open(octavia.common.v1.OpenRequest) returns (octavia.common.v1.Empty);
+  rpc WriteBatch(Batch) returns (Ack);
+  rpc Query(QueryRequest) returns (QueryReply);
+  rpc QueryEvents(EventQuery) returns (Events);
+  rpc Retain(Retention) returns (octavia.common.v1.Empty);
+}
+
+message Batch {
+  uint64 sequence = 1; // Monotonically increasing batch number
+  repeated StoredSample samples = 2; // Measurements to persist
+  repeated octavia.common.v1.Event events = 3; // Events to persist
+}
+
+message StoredSample {
+  string point_id = 1; // Permanent point identity
+  octavia.common.v1.Sample sample = 2; // Measurement
+}
+
+message Ack {
+  uint64 persisted_sequence = 1; // Highest contiguous durably persisted sequence
+}
+
+message QueryRequest {
+  repeated string point_ids = 1; // Permanent point identities
+  int64 start_ms = 2; // Inclusive Unix milliseconds
+  int64 end_ms = 3; // Exclusive Unix milliseconds
+  optional uint32 buckets = 4; // Desired bucket count per point, absent for raw rows
+}
+
+message QueryReply {
+  repeated Row rows = 1; // Raw samples or nonempty buckets
+}
+
+message Row {
+  string point_id = 1; // Permanent point identity
+  octavia.common.v1.Sample last = 2; // Raw sample or last sample in bucket
+  optional int64 bucket_start_ms = 3; // Inclusive bucket boundary in Unix milliseconds
+  optional double min = 4; // Numeric bucket minimum
+  optional double max = 5; // Numeric bucket maximum
+  optional double avg = 6; // Numeric bucket mean
+}
+
+message EventQuery {
+  int64 start_ms = 1; // Inclusive Unix milliseconds
+  int64 end_ms = 2; // Exclusive Unix milliseconds
+}
+
+message Events {
+  repeated octavia.common.v1.Event events = 1; // Matching events
+}
+
+message Retention {
+  int64 before_ms = 1; // Delete records older than this Unix timestamp in milliseconds
+}

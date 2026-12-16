@@ -4,3 +4,22 @@
 ## 自动合并
 
 给目标分支为 `main` 的 PR 打上 `auto-merge` 标签，`.github/workflows/auto-merge.yml` 会每 10 分钟自动合并它（非草稿、无冲突时），并删除已合并 PR 的源分支。也可以在 Actions 页面手动运行该 workflow。
+
+## 开发
+
+安装 rustup 和 mise 后，在仓库根目录执行以下命令。rustup 会按 `rust-toolchain.toml` 安装 Rust 工具链及 Wasm 目标，mise 管理 .NET SDK 和 Python。构建脚本自带 protoc。
+
+```sh
+mise trust && mise install
+
+# 构建产品工作区及示例
+cargo build --workspace --all-targets
+
+# 构建独立工作区中的 Wasm 算子
+cargo build --release --target wasm32-wasip2 --manifest-path processors/Cargo.toml
+
+# 运行产品工作区测试
+cargo test --workspace
+```
+
+`poc/` 已冻结，仅供参考。

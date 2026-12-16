@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["passthrough"]
+
+[workspace.lints]
+rust.unsafe_code = "deny"
+clippy.unwrap_used = "deny"
+clippy.expect_used = "warn"

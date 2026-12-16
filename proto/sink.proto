@@ -1,0 +1,22 @@
+syntax = "proto3";
+package octavia.sink.v1;
+
+import "common.proto";
+
+service Sink {
+  rpc Describe(octavia.common.v1.Empty) returns (octavia.common.v1.PluginInfo);
+  rpc Open(octavia.common.v1.OpenRequest) returns (octavia.common.v1.Empty);
+  rpc Publish(Batch) returns (octavia.common.v1.Empty);
+  rpc Health(octavia.common.v1.Empty) returns (octavia.common.v1.HealthReply);
+}
+
+message SinkSample {
+  string device_id = 1; // Originating device identity
+  string point_id = 2; // Permanent point identity
+  octavia.common.v1.Sample sample = 3; // Measurement
+}
+
+message Batch {
+  repeated SinkSample samples = 1; // Measurements to publish
+  repeated octavia.common.v1.Event events = 2; // Events to publish
+}

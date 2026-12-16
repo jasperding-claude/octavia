@@ -1,0 +1,73 @@
+syntax = "proto3";
+package octavia.common.v1;
+
+message Empty {}
+
+message Value {
+  oneof kind {
+    double f64 = 1; // Floating-point measurement
+    int64 i64 = 2; // Signed integer measurement
+    bool bool = 3; // Logical state
+    string str = 4; // UTF-8 text
+  }
+}
+
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+  EVENT_KIND_ALARM = 1;
+  EVENT_KIND_DEVICE_STATE = 2;
+  EVENT_KIND_PLUGIN_STATE = 3;
+  EVENT_KIND_CONFIG_CHANGE = 4;
+  EVENT_KIND_AUDIT = 5;
+  EVENT_KIND_BUFFER = 6;
+  EVENT_KIND_SYSTEM = 7;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+  SEVERITY_MINOR = 3;
+  SEVERITY_MAJOR = 4;
+  SEVERITY_CRITICAL = 5;
+}
+
+message PluginInfo {
+  string id = 1; // Stable plugin identifier
+  string version = 2; // Plugin version
+  string sdk_version = 3; // SDK version
+  string language = 4; // Implementation language
+  string kind = 5; // Plugin category
+  string params_schema = 6; // JSON Schema for configuration
+  repeated string capabilities = 7; // Supported feature names
+}
+
+message Quality {
+  uint32 bits = 1; // Low 16 bits only. Bits 15..14 encode Good (0), Uncertain (1), Bad (2). Remaining bits identify the subcode.
+}
+
+message Sample {
+  uint32 point = 1; // Engine point handle
+  int64 source_ts = 2; // Source Unix milliseconds
+  int64 server_ts = 3; // Receipt Unix milliseconds
+  Value value = 4; // Observed value
+  Quality quality = 5; // Measurement status
+}
+
+message Event {
+  string id = 1; // Event UUID
+  int64 ts = 2; // Unix milliseconds
+  EventKind kind = 3; // Event category
+  string source = 4; // Originating entity identifier
+  Severity severity = 5; // Impact level
+  string payload_json = 6; // JSON event details
+}
+
+message OpenRequest {
+  string params_json = 1; // Plugin configuration JSON
+}
+
+message HealthReply {
+  bool healthy = 1; // Ready for requests
+  string message = 2; // Diagnostic details
+}
