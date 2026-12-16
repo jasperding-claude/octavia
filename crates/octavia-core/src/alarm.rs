@@ -5,7 +5,7 @@ use super::*;
 use octavia_config::{AlarmLevel, AlarmSeverity};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{fs, io::Write};
+
 use tokio::sync::oneshot;
 use AlarmState::*;
 
@@ -181,6 +181,7 @@ struct Rules {
 }
 enum Command {
     Configure(Rules),
+    Measured(Vec<Sample>),
     Samples(Vec<(u32, u32, f64)>),
     User(String, Action, String),
     Stop,
@@ -262,23 +263,29 @@ impl Worker {
         *self.monitored.write() = monitored;
         Ok(())
     }
+    pub async fn process(&self, bus: &Events, samples: &[Sample]) {
+        // Evaluate alarm-only decisions in the same queue as user actions and timers.
+        let ordered = {
+            let mut hub = bus.storage();
+            if hub.needs_alarm && !hub.outputs.is_empty() {
+                true
+            } else {
+                hub.samples(samples, |_| false);
+                false
+            }
+        };
+        if ordered {
+            let _ = self
+                .tx
+                .send((Command::Measured(samples.to_vec()), None))
+                .await;
+        } else {
+            self.samples(samples)
+        }
+    }
     pub fn samples(&self, samples: &[Sample]) {
         let monitored = self.monitored.read();
-        let batch: Vec<_> = samples
-            .iter()
-            .filter_map(|s| {
-                if s.quality.is_bad() || !monitored.contains(&s.point) {
-                    return None;
-                }
-                let v = match s.value {
-                    Value::F64(x) => x,
-                    Value::I64(x) => x as f64,
-                    Value::Bool(x) => u8::from(x).into(),
-                    _ => return None,
-                };
-                Some((s.point, s.flags, v))
-            })
-            .collect();
+        let batch = readings(samples, |h| monitored.contains(&h));
         drop(monitored);
         if batch.is_empty() {
             return;
@@ -335,16 +342,7 @@ impl Core {
 }
 async fn save(dir: PathBuf, rows: Vec<AlarmView>) -> Result<(), AlarmError> {
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        fs::create_dir_all(&dir)?;
-        let tmp = dir.join(".alarms.pending");
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&serde_json::to_vec(&rows)?)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(tmp, dir.join("alarms.json"))?;
-        #[cfg(unix)]
-        fs::File::open(dir)?.sync_all()?;
-        Ok(())
+        wal::atomic(&dir, "alarms.json", &serde_json::to_vec(&rows)?)
     })
     .await
     .map_err(|e| AlarmError::Snapshot(e.to_string()))?
@@ -377,6 +375,23 @@ fn restore(data: &[u8], ts: i64) -> anyhow::Result<Table> {
         );
     }
     Ok(table)
+}
+fn readings(samples: &[Sample], monitored: impl Fn(u32) -> bool) -> Vec<(u32, u32, f64)> {
+    samples
+        .iter()
+        .filter_map(|s| {
+            if s.quality.is_bad() || !monitored(s.point) {
+                return None;
+            }
+            let v = match s.value {
+                Value::F64(x) => x,
+                Value::I64(x) => x as f64,
+                Value::Bool(x) => u8::from(x).into(),
+                _ => return None,
+            };
+            Some((s.point, s.flags, v))
+        })
+        .collect()
 }
 fn apply_samples(
     rules: &Rules,
@@ -490,6 +505,19 @@ async fn run(
                     for row in table.values_mut() {
                         events.extend(row.advance(&rules.by_id[&row.id], now(), None));
                     }
+                }
+                Some(Command::Measured(samples)) => {
+                    let batch = readings(&samples, |h| rules.by_handle.contains_key(&h));
+                    apply_samples(&rules, &mut table, &mut events, &batch, ts);
+                    if let Some((physical, audit)) = &mut rollback {
+                        apply_samples(&rules, physical, audit, &batch, ts);
+                    }
+                    bus.storage().samples(&samples, |h| {
+                        rules.by_handle.get(&h).is_some_and(|ids| {
+                            ids.iter()
+                                .any(|id| table.get(id).is_some_and(|r| r.state != Normal))
+                        })
+                    });
                 }
                 Some(Command::Samples(batch)) => {
                     apply_samples(&rules, &mut table, &mut events, &batch, ts);

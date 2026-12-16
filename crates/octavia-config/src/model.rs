@@ -72,7 +72,7 @@ pub struct ConfigDocument {
     #[serde(default)]
     pub sinks: Vec<Sink>,
     #[serde(default)]
-    pub engine: Params,
+    pub engine: Engine,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Node {
@@ -119,8 +119,10 @@ pub struct Point {
     pub scan: String,
     #[serde(default)]
     pub pipeline: Vec<Step>,
-    pub storage: Option<Params>,
-    pub priority: Option<i32>,
+    #[serde(default)]
+    pub storage: StoragePolicy,
+    #[serde(default)]
+    pub priority: Priority,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Step {
@@ -167,7 +169,10 @@ struct Generator {
     scan: String,
     #[serde(default)]
     pipeline: Vec<Step>,
-    storage: Option<Params>,
+    #[serde(default)]
+    storage: StoragePolicy,
+    #[serde(default)]
+    priority: Priority,
 }
 /// Both the numeric suffix and decimal address advance by step.
 fn expand<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
@@ -196,9 +201,9 @@ fn expand<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
                         data_type: g.data_type.clone(),
                         scan: g.scan.clone(),
                         pipeline: g.pipeline.clone(),
-                        storage: g.storage.clone(),
+                        storage: g.storage,
                         unit: None,
-                        priority: None,
+                        priority: g.priority,
                     });
                 }
             }
@@ -351,5 +356,77 @@ fn alarm_options() {
         step.params.insert(key.into(), value);
         assert!(step.alarm_levels().is_err());
         step.params.remove(key);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum StoragePolicy {
+    #[default]
+    All,
+    OnChange {
+        #[serde(default)]
+        #[schemars(range(min = 0))]
+        deadband: f64,
+    },
+    Sample {
+        period: Period,
+    },
+    AlarmOnly,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Engine {
+    #[serde(default)]
+    pub buffer: Buffer,
+    #[serde(flatten)]
+    pub extra: Params,
+}
+impl std::ops::Deref for Engine {
+    type Target = Params;
+    fn deref(&self) -> &Params {
+        &self.extra
+    }
+}
+impl std::ops::DerefMut for Engine {
+    fn deref_mut(&mut self) -> &mut Params {
+        &mut self.extra
+    }
+}
+
+/// Default disk budget 1 GiB per instance, 64 MiB segments, spill after 2 seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Buffer {
+    #[schemars(range(min = 1))]
+    pub capacity_bytes: u64,
+    #[schemars(range(min = 1))]
+    pub segment_bytes: u64,
+    pub spill_after: Period,
+}
+impl Default for Buffer {
+    fn default() -> Self {
+        Self {
+            capacity_bytes: 1 << 30,
+            segment_bytes: 1 << 26,
+            spill_after: Period(Duration::from_secs(2)),
+        }
+    }
+}
+impl Storage {
+    pub fn valid_id(&self) -> bool {
+        !self.id.is_empty()
+            && !matches!(self.id.as_str(), "." | "..")
+            && !self.id.contains(['/', '\\', ':', '\0'])
+            && !self.id.ends_with(['.', ' '])
     }
 }

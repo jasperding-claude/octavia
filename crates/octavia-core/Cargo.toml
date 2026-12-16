@@ -11,6 +11,9 @@ workspace = true
 
 [dependencies]
 anyhow.workspace=true
+prost.workspace=true
+crc32fast="1"
+tracing.workspace=true
 serde.workspace = true
 octavia-sdk = {path="../octavia-sdk"}
 serde_json.workspace = true

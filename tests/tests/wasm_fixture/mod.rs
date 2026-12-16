@@ -64,7 +64,7 @@ pub async fn simulator(names: &'static [&'static str]) -> (tempfile::TempDir, Pl
                 "build",
                 "-p",
                 "octavia-driver-simulator",
-                "--message-format=json",
+                "--message-format=json-render-diagnostics",
             ])
             .output()
             .unwrap();

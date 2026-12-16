@@ -5,6 +5,21 @@ mod alarm;
 mod events;
 pub mod pipeline;
 mod scan;
+mod storage;
+mod storage_policy;
+mod wal;
+pub use wal::StorageStats;
+#[derive(Default, serde::Serialize)]
+pub struct CoreStats {
+    pub devices: HashMap<String, DeviceStats>,
+    pub storage: HashMap<String, StorageStats>,
+}
+impl std::ops::Deref for CoreStats {
+    type Target = HashMap<String, DeviceStats>;
+    fn deref(&self) -> &Self::Target {
+        &self.devices
+    }
+}
 pub use alarm::{AlarmError, AlarmState, AlarmView};
 pub use events::EventSubscription;
 use events::Events;
@@ -91,7 +106,7 @@ impl Bus {
         }
     }
 }
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize)]
 pub struct Stats {
     pub reads: u64,
     pub failures: u64,
@@ -100,6 +115,7 @@ pub struct Stats {
     pub last_error: Option<String>,
     pub p50: Duration,
     pub p99: Duration,
+    #[serde(skip)]
     window: VecDeque<Duration>,
 }
 impl Stats {
@@ -128,7 +144,7 @@ impl Stats {
         s
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize)]
 pub enum State {
     #[default]
     Disconnected,
@@ -137,7 +153,7 @@ pub enum State {
     Degraded,
     Backoff,
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct DeviceStats {
     pub operators: HashMap<String, Stats>,
     pub state: State,
@@ -189,6 +205,7 @@ impl Drop for Running {
     }
 }
 pub struct Core {
+    storage: Vec<storage::Instance>,
     pub pipeline: pipeline::Pipeline,
     pub bus: Bus,
     cache: Cache,
@@ -225,6 +242,7 @@ impl Core {
         });
         let catalog = Arc::new(catalog);
         let mut core = Self {
+            storage: vec![],
             pipeline: pipeline::Pipeline::new(
                 catalog.clone(),
                 options.shards,
@@ -251,26 +269,34 @@ impl Core {
     pub fn latest(&self, h: u32) -> Option<Sample> {
         self.cache.read().get(&h)?.clone()
     }
-    pub fn stats(&self) -> HashMap<String, DeviceStats> {
-        self.devices
-            .iter()
-            .map(|(id, d)| {
-                let s = d.stats.lock();
-                (
-                    id.clone(),
-                    DeviceStats {
-                        operators: self.pipeline.stats(id),
-                        state: s.state,
-                        total: s.total.snapshot(),
-                        groups: s
-                            .groups
-                            .iter()
-                            .map(|(k, v)| (k.clone(), v.snapshot()))
-                            .collect(),
-                    },
-                )
-            })
-            .collect()
+    pub fn stats(&self) -> CoreStats {
+        CoreStats {
+            storage: self
+                .storage
+                .iter()
+                .map(|i| (i.config.id.clone(), i.stats()))
+                .collect(),
+            devices: self
+                .devices
+                .iter()
+                .map(|(id, d)| {
+                    let s = d.stats.lock();
+                    (
+                        id.clone(),
+                        DeviceStats {
+                            operators: self.pipeline.stats(id),
+                            state: s.state,
+                            total: s.total.snapshot(),
+                            groups: s
+                                .groups
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.snapshot()))
+                                .collect(),
+                        },
+                    )
+                })
+                .collect(),
+        }
     }
     #[cfg(debug_assertions)]
     #[doc(hidden)]
@@ -288,6 +314,9 @@ impl Core {
         if let Some(mut d) = self.devices.remove(id) {
             d.task.abort();
             let _ = (&mut d.task).await;
+            // Dropping the supervisor aborts its JoinSet asynchronously. Wait for
+            // every scan to finish publishing before removing storage policies.
+            d.groups.closed().await;
             if let Some(ch) = d.host.channel() {
                 let _ = timeout(
                     Duration::from_secs(3),
@@ -310,6 +339,12 @@ impl Core {
                 h.stop().await
             }
         }
+        self.events.storage().outputs.clear();
+        for instance in self.storage {
+            if let Err(e) = instance.stop().await {
+                tracing::error!(%e,"storage shutdown failed")
+            }
+        }
     }
     pub async fn apply(&mut self, doc: ConfigDocument, plan: ChangePlan) -> Result<(), Error> {
         if plan.requires_engine_restart {
@@ -325,6 +360,7 @@ impl Core {
         {
             return Err(Error::Period);
         }
+        self.configure_storage(&doc).await?;
         let mut keys = HashMap::new();
         for c in &doc.channels {
             let plugin = self
@@ -419,6 +455,7 @@ impl Core {
                 cache.entry(*h).or_default();
             }
         }
+        self.events.storage().configure(&doc, &handles);
         self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
         for c in doc.channels {
@@ -455,6 +492,7 @@ impl Core {
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();
                 let device = DeviceTask {
+                    groups: rx,
                     alarms: self.alarms.clone(),
                     pipeline: self.pipeline.clone(),
                     cache: self.cache.clone(),
@@ -467,7 +505,7 @@ impl Core {
                     params: serde_json::json!(params).to_string(),
                     subscribe,
                 };
-                let task = tokio::spawn(Arc::new(device).run(rx));
+                let task = tokio::spawn(Arc::new(device).run());
                 self.devices.insert(
                     d.id,
                     Running {
@@ -481,6 +519,42 @@ impl Core {
             }
         }
         self.hosts.retain(|k, _| keys.values().any(|v| v == k));
+        Ok(())
+    }
+}
+
+impl Core {
+    pub fn emit(&self, event: Event) {
+        self.events.publish(event)
+    }
+    pub fn supervisors(&self) -> impl Iterator<Item = (&str, &SidecarSupervisor)> {
+        self.hosts
+            .iter()
+            .map(|(id, h)| (id.as_str(), h.as_ref()))
+            .chain(
+                self.storage
+                    .iter()
+                    .map(|s| (s.config.id.as_str(), s.host.as_ref())),
+            )
+    }
+    pub fn catalog(&self) -> Arc<PluginCatalog> {
+        self.catalog.clone()
+    }
+    pub async fn write(&self, device: &str, point: PointRef, value: Value) -> anyhow::Result<()> {
+        let ch = self
+            .devices
+            .get(device)
+            .and_then(|d| d.host.channel())
+            .ok_or_else(|| anyhow::anyhow!("device unavailable"))?;
+        timeout(
+            Duration::from_secs(5),
+            DriverClient::new(ch).write(WriteRequest {
+                device_id: device.into(),
+                point: Some(point),
+                value: Some(value.into()),
+            }),
+        )
+        .await??;
         Ok(())
     }
 }

@@ -85,7 +85,29 @@ mod windows;
 use windows::incoming;
 
 pub async fn serve_driver(driver: impl Driver, path: impl AsRef<Path>) -> anyhow::Result<()> {
-    let connections = incoming(path.as_ref()).await?;
+    serve(
+        Server::builder().add_service(DriverServer::new(driver)),
+        path.as_ref(),
+    )
+    .await
+}
+
+pub async fn serve_storage(
+    storage: impl crate::proto::storage::storage_server::Storage,
+    path: impl AsRef<Path>,
+) -> anyhow::Result<()> {
+    serve(
+        Server::builder().add_service(
+            crate::proto::storage::storage_server::StorageServer::new(storage)
+                .max_decoding_message_size(64 << 20),
+        ),
+        path.as_ref(),
+    )
+    .await
+}
+
+async fn serve(router: tonic::transport::server::Router, path: &Path) -> anyhow::Result<()> {
+    let connections = incoming(path).await?;
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let shutdown = async move {
@@ -94,9 +116,8 @@ pub async fn serve_driver(driver: impl Driver, path: impl AsRef<Path>) -> anyhow
         #[cfg(windows)]
         let _ = tokio::signal::ctrl_c().await;
     };
-    tracing::info!(listen=%path.as_ref().display(),"driver listening");
-    Server::builder()
-        .add_service(DriverServer::new(driver))
+    tracing::info!(listen=%path.display(),"sidecar listening");
+    router
         .serve_with_incoming_shutdown(connections, shutdown)
         .await?;
     Ok(())

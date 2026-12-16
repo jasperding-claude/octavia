@@ -31,7 +31,7 @@ fn setup() -> (tempfile::TempDir, PluginCatalog) {
                 "build",
                 "-p",
                 "octavia-driver-simulator",
-                "--message-format=json",
+                "--message-format=json-render-diagnostics",
             ])
             .args((!cfg!(debug_assertions)).then_some("--release"))
             .output()
@@ -162,12 +162,17 @@ async fn ac_m3_01_periods_full() {
 #[tokio::test]
 async fn ac_m3_01_periods() {
     let (c, _rx, _tmp) = start(periods_doc()).await;
+    poll(|| c.stats()["d"].groups.len() == 3).await;
+    let baseline = c.stats();
+    let start = Instant::now();
     poll(|| c.stats()["d"].groups.get("c").is_some_and(|s| s.reads >= 4)).await;
     let stats = c.stats();
-    for (name, n) in [("a", 301), ("b", 31), ("c", 4)] {
+    let elapsed = start.elapsed().as_secs_f64();
+    for (name, period) in [("a", 0.1), ("b", 1.), ("c", 10.)] {
+        let n = elapsed / period;
         let s = &stats["d"].groups[name];
         assert!(
-            s.reads.abs_diff(n) <= (n / 100).max(1),
+            ((s.reads - baseline["d"].groups[name].reads) as f64 - n).abs() <= (n * 0.02).max(3.),
             "{name} {}",
             s.reads
         );

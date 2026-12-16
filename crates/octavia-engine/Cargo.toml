@@ -11,6 +11,14 @@ name = "octavia-engine"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace=true
+tokio.workspace=true
+octavia-mcp={path="../octavia-mcp"}
+clap.workspace=true
+axum-server={version="0.8",features=["tls-rustls-no-provider"]}
+rustls={version="0.23",default-features=false,features=["aws_lc_rs"]}
+rcgen="0.14"
+
 
 [lints]
 workspace = true

@@ -55,6 +55,8 @@ impl Group {
     }
 }
 pub(super) struct DeviceTask {
+    // Keep the receiver alive until the last scan releases this device.
+    pub groups: watch::Receiver<Vec<Group>>,
     pub pipeline: pipeline::Pipeline,
     pub alarms: alarm::Worker,
     pub cache: Cache,
@@ -103,7 +105,8 @@ impl DeviceTask {
             },
         ))
     }
-    pub async fn run(self: Arc<Self>, mut groups: watch::Receiver<Vec<Group>>) {
+    pub async fn run(self: Arc<Self>) {
+        let mut groups = self.groups.clone();
         let mut attempt = 0;
         loop {
             self.state(State::Connecting);
@@ -253,7 +256,7 @@ impl DeviceTask {
                             .process(&self.id, samples)
                             .await
                             .map_err(|e| Status::internal(e.to_string()))?;
-                        self.alarms.samples(&processed);
+                        self.alarms.process(&self.events, &processed).await;
                         for s in processed {
                             self.bus.publish(s)
                         }

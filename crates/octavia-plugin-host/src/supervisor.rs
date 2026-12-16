@@ -257,6 +257,12 @@ async fn handshake(plugin: &InstalledPlugin, path: &Path) -> Result<Channel, Han
             .into_inner()
             .plugin
             .ok_or(HandshakeError::Missing)?,
+        Kind::Storage => {
+            octavia_sdk::proto::storage::storage_client::StorageClient::new(channel.clone())
+                .describe(Empty {})
+                .await?
+                .into_inner()
+        }
         _ => return Err(HandshakeError::Unsupported),
     };
     let m = &plugin.manifest;

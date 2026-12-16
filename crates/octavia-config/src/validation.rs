@@ -255,6 +255,24 @@ pub fn validate(doc: &ConfigDocument, catalog: &dyn PluginCatalog) -> Result<(),
                     v.errors
                         .push(error(&format!("{point}/scan"), "unknown scan group"))
                 }
+                match p.storage {
+                    StoragePolicy::Sample { period }
+                        if period.0.is_zero()
+                            || d.scan_groups
+                                .get(&p.scan)
+                                .is_some_and(|scan| period.0 < scan.0) =>
+                    {
+                        v.errors.push(error(
+                            &format!("{point}/storage/period"),
+                            "must be positive and at least the scan period",
+                        ))
+                    }
+                    StoragePolicy::OnChange { deadband } if deadband < 0. => v.errors.push(error(
+                        &format!("{point}/storage/deadband"),
+                        "negative deadband",
+                    )),
+                    _ => (),
+                }
                 if let Err(e) = catalog.validate_address(&c.driver.id, &p.address, &p.data_type) {
                     v.errors.push(error(&format!("{point}/address"), e))
                 }
@@ -268,6 +286,30 @@ pub fn validate(doc: &ConfigDocument, catalog: &dyn PluginCatalog) -> Result<(),
     let mut storage = HashSet::new();
     for (i, s) in doc.storage.iter().enumerate() {
         let path = format!("/storage/{i}");
+        if !s.valid_id() {
+            v.errors
+                .push(error(&format!("{path}/id"), "invalid directory name"))
+        }
+        if s.plugin.id == "octavia.storage.sqlite" {
+            if s.params
+                .get("path")
+                .is_some_and(|v| v.as_str().is_none_or(str::is_empty))
+            {
+                v.errors.push(error(
+                    &format!("{path}/params/path"),
+                    "expected a database directory",
+                ))
+            }
+            if s.params
+                .get("cacheMb")
+                .is_some_and(|v| v.as_u64().is_none_or(|mb| !(1..=2097151).contains(&mb)))
+            {
+                v.errors.push(error(
+                    &format!("{path}/params/cacheMb"),
+                    "expected 1..2097151 MiB",
+                ))
+            }
+        }
         v.unique(&mut storage, &s.id, &path);
         v.plugin(&s.plugin, &s.params, &path, "plugin")
     }
