@@ -1,0 +1,24 @@
+[package]
+name = "octavia-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+octavia-sdk = {path="../octavia-sdk"}
+serde_json.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+octavia-config = {path="../octavia-config"}
+octavia-plugin-host = {path="../octavia-plugin-host"}
+uuid.workspace = true
+thiserror.workspace = true
+async-channel = "2"
+rand = "0.8"
+parking_lot = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
