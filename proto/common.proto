@@ -1,48 +1,15 @@
 syntax = "proto3";
 package octavia.common.v1;
 
-// 引擎与所有 sidecar 插件（驱动、存储、输出）共用的数据类型。
-// 任何能用 gRPC 的语言都可以实现插件：Rust、C#、C/C++、Python、Go。
-// 契约版本 v1：只做向后兼容的修改（加字段、加方法）；不兼容的修改进 v2 包。
-
 message Empty {}
 
-// 点位值。处理管线只处理数值（f64、i64、bool 按 0/1），str 原样透传到存储和输出。
 message Value {
   oneof kind {
-    double f64 = 1;
-    sint64 i64 = 2;
-    bool boolean = 3;
-    string str = 4;
+    double f64 = 1; // Floating-point measurement
+    int64 i64 = 2; // Signed integer measurement
+    bool bool = 3; // Logical state
+    string str = 4; // UTF-8 text
   }
-}
-
-// 一个采样。
-// quality 是 16 位质量码，用 uint32 承载：
-//   高 2 位（bit 15..14）沿用 OPC UA：00 Good、01 Uncertain、10 Bad；
-//   低位为子码（通信失败、超时、配置错误、超量程、冻结、尖峰、无效值、算子错误），
-//   常量定义在 octavia-sdk 的 Quality 类型里。超过 0xFFFF 的值按 Bad / 无效值处理。
-message Sample {
-  uint32 handle = 1;        // 引擎内部点位索引，读请求里给出，驱动原样带回
-  int64 source_ts_ms = 2;   // 源时间戳，Unix 毫秒；设备不提供时由驱动填读取时间
-  int64 server_ts_ms = 3;   // 引擎收到的时间；驱动填 0，由引擎写入
-  Value value = 4;
-  uint32 quality = 5;
-}
-
-// 一批采样，用于流式接口。
-message SampleBatch {
-  repeated Sample samples = 1;
-}
-
-// 点位句柄与永久点位 id 的对应关系。
-// 存储与输出插件在 Open 之后、某个句柄第一次出现之前收到它；配置变更后句柄可能重新分配，引擎会重发。
-message PointBinding {
-  uint32 handle = 1;
-  string point_id = 2;   // 配置里的永久身份
-  string device_id = 3;
-  string name = 4;
-  string unit = 5;
 }
 
 enum EventKind {
@@ -65,48 +32,42 @@ enum Severity {
   SEVERITY_CRITICAL = 5;
 }
 
-message Event {
-  string id = 1;            // UUID 文本
-  int64 ts_ms = 2;
-  EventKind kind = 3;
-  string source = 4;        // 设备、点位、插件或调用者
-  Severity severity = 5;
-  string payload_json = 6;  // 事件内容，JSON 对象
-}
-
-enum PluginKind {
-  PLUGIN_KIND_UNSPECIFIED = 0;
-  PLUGIN_KIND_DRIVER = 1;
-  PLUGIN_KIND_STORAGE = 2;
-  PLUGIN_KIND_SINK = 3;
-}
-
-// 插件自描述，所有 sidecar 的 Describe 都返回它（驱动在外面再包一层能力字段）。
 message PluginInfo {
-  string id = 1;             // 例如 octavia.driver.modbus，必须与 plugin.json 一致
-  string version = 2;        // 语义化版本，必须与 plugin.json 一致
-  string sdk_version = 3;    // 实现所依据的契约版本，例如 1.0.0
-  string language = 4;       // rust、csharp、c、python ...
-  PluginKind kind = 5;
-  string params_schema = 6;  // 插件参数的 JSON Schema（文本）
+  string id = 1; // Stable plugin identifier
+  string version = 2; // Plugin version
+  string sdk_version = 3; // SDK version
+  string language = 4; // Implementation language
+  string kind = 5; // Plugin category
+  string params_schema = 6; // JSON Schema for configuration
+  repeated string capabilities = 7; // Supported feature names
 }
 
-// 打开会话或实例时的统一应答。
-message OpenReply {
-  bool ok = 1;
-  string message = 2;
+message Quality {
+  uint32 bits = 1; // Low 16 bits only. Bits 15..14 encode Good (0), Uncertain (1), Bad (2). Remaining bits identify the subcode.
 }
 
-enum HealthStatus {
-  HEALTH_STATUS_UNSPECIFIED = 0;
-  HEALTH_STATUS_SERVING = 1;
-  HEALTH_STATUS_DEGRADED = 2;
-  HEALTH_STATUS_FAILING = 3;
+message Sample {
+  uint32 point = 1; // Engine point handle
+  int64 source_ts = 2; // Source Unix milliseconds
+  int64 server_ts = 3; // Receipt Unix milliseconds
+  Value value = 4; // Observed value
+  Quality quality = 5; // Measurement status
+}
+
+message Event {
+  string id = 1; // Event UUID
+  int64 ts = 2; // Unix milliseconds
+  EventKind kind = 3; // Event category
+  string source = 4; // Originating entity identifier
+  Severity severity = 5; // Impact level
+  string payload_json = 6; // JSON event details
+}
+
+message OpenRequest {
+  string params_json = 1; // Plugin configuration JSON
 }
 
 message HealthReply {
-  HealthStatus status = 1;
-  string message = 2;
-  // 插件自报的指标，例如每个会话的状态、读取延迟；键名由插件定义。
-  map<string, string> details = 3;
+  bool healthy = 1; // Ready for requests
+  string message = 2; // Diagnostic details
 }

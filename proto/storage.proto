@@ -3,103 +3,59 @@ package octavia.storage.v1;
 
 import "common.proto";
 
-// 引擎与存储 sidecar 之间的契约。引擎经写前缓冲批量写入，存储返回已持久化的序号。
 service Storage {
-  rpc Describe(octavia.common.v1.Empty) returns (StorageInfo);
-  // 用实例参数打开存储（例如数据库路径）。重复调用表示重新打开。
-  rpc Open(OpenRequest) returns (octavia.common.v1.OpenReply);
-  // 写入一批采样与事件。seq 单调递增；应答里的 persisted_seq 之前（含）的批次已落盘，
-  // 引擎据此从写前缓冲里释放数据。重复收到已持久化的 seq 时应幂等。
-  rpc WriteBatch(WriteBatchRequest) returns (WriteBatchReply);
-  // 查询历史，可降采样。
+  rpc Describe(octavia.common.v1.Empty) returns (octavia.common.v1.PluginInfo);
+  rpc Open(octavia.common.v1.OpenRequest) returns (octavia.common.v1.Empty);
+  rpc WriteBatch(Batch) returns (Ack);
   rpc Query(QueryRequest) returns (QueryReply);
-  rpc QueryEvents(QueryEventsRequest) returns (QueryEventsReply);
-  // 按保留期删除旧数据。
-  rpc Retain(RetainRequest) returns (RetainReply);
+  rpc QueryEvents(EventQuery) returns (Events);
+  rpc Retain(Retention) returns (octavia.common.v1.Empty);
 }
 
-message StorageInfo {
-  octavia.common.v1.PluginInfo plugin = 1;
-  bool supports_downsample = 2;   // 存储自身能否在查询时降采样；否则由引擎降采样
+message Batch {
+  uint64 sequence = 1; // Monotonically increasing batch number
+  repeated StoredSample samples = 2; // Measurements to persist
+  repeated octavia.common.v1.Event events = 3; // Events to persist
 }
 
-message OpenRequest {
-  string instance_id = 1;
-  string params_json = 2;
+message StoredSample {
+  string point_id = 1; // Permanent point identity
+  octavia.common.v1.Sample sample = 2; // Measurement
 }
 
-message WriteBatchRequest {
-  uint64 seq = 1;
-  // 本批采样里第一次出现的句柄的对应关系（见 common.proto 的 PointBinding）。
-  repeated octavia.common.v1.PointBinding bindings = 2;
-  repeated octavia.common.v1.Sample samples = 3;
-  repeated octavia.common.v1.Event events = 4;
-}
-
-message WriteBatchReply {
-  uint64 persisted_seq = 1;
-  string error = 2;
-}
-
-enum Aggregate {
-  AGGREGATE_UNSPECIFIED = 0;   // 不降采样，返回原始值
-  AGGREGATE_AVG = 1;
-  AGGREGATE_MIN = 2;
-  AGGREGATE_MAX = 3;
-  AGGREGATE_FIRST = 4;
-  AGGREGATE_LAST = 5;
+message Ack {
+  uint64 persisted_sequence = 1; // Highest contiguous durably persisted sequence
 }
 
 message QueryRequest {
-  repeated string point_ids = 1;
-  int64 from_ms = 2;           // 含
-  int64 to_ms = 3;             // 不含
-  Aggregate aggregate = 4;
-  int64 bucket_ms = 5;         // 降采样桶宽；aggregate 非空时必填
-  uint32 limit = 6;            // 每个点位最多返回的条数，0 表示由存储决定上限
-}
-
-message HistoryValue {
-  int64 ts_ms = 1;
-  octavia.common.v1.Value value = 2;
-  uint32 quality = 3;
-}
-
-message Series {
-  string point_id = 1;
-  repeated HistoryValue values = 2;
-  bool truncated = 3;          // 因 limit 截断
+  repeated string point_ids = 1; // Permanent point identities
+  int64 start_ms = 2; // Inclusive Unix milliseconds
+  int64 end_ms = 3; // Exclusive Unix milliseconds
+  optional uint32 buckets = 4; // Desired bucket count per point, absent for raw rows
 }
 
 message QueryReply {
-  repeated Series series = 1;
+  repeated Row rows = 1; // Raw samples or nonempty buckets
 }
 
-message QueryEventsRequest {
-  int64 from_ms = 1;
-  int64 to_ms = 2;
-  repeated octavia.common.v1.EventKind kinds = 3;   // 为空表示全部
-  string source = 4;                                // 为空表示全部
-  uint32 limit = 5;
+message Row {
+  string point_id = 1; // Permanent point identity
+  octavia.common.v1.Sample last = 2; // Raw sample or last sample in bucket
+  optional int64 bucket_start_ms = 3; // Inclusive bucket boundary in Unix milliseconds
+  optional double min = 4; // Numeric bucket minimum
+  optional double max = 5; // Numeric bucket maximum
+  optional double avg = 6; // Numeric bucket mean
 }
 
-message QueryEventsReply {
-  repeated octavia.common.v1.Event events = 1;
-  bool truncated = 2;
+message EventQuery {
+  int64 start_ms = 1; // Inclusive Unix milliseconds
+  int64 end_ms = 2; // Exclusive Unix milliseconds
 }
 
-message RetentionRule {
-  string point_id = 1;         // 为空表示默认规则
-  int64 keep_ms = 2;
+message Events {
+  repeated octavia.common.v1.Event events = 1; // Matching events
 }
 
-message RetainRequest {
-  int64 now_ms = 1;
-  repeated RetentionRule rules = 2;
-  int64 events_keep_ms = 3;
-}
-
-message RetainReply {
-  uint64 deleted_samples = 1;
-  uint64 deleted_events = 2;
+message Retention {
+  int64 before_ms = 1; // Delete records older than this Unix timestamp in milliseconds
 }

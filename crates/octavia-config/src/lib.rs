@@ -1,3 +1,9 @@
-//! Octavia 配置服务。
-//!
-//! 阶段 1 在 M1 实现，见 `docs/phase1-design.md`。M0 只建立 crate 骨架。
+//! Synchronous configuration service. Use parse_yaml / parse_json before committing.
+mod changes;
+mod model;
+mod store;
+mod validation;
+pub use changes::*;
+pub use model::*;
+pub use store::*;
+pub use validation::*;

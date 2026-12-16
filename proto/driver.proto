@@ -3,84 +3,56 @@ package octavia.driver.v1;
 
 import "common.proto";
 
-// 引擎与驱动 sidecar 之间的契约。
-// 一个驱动进程可以同时承载多台设备，每台设备一个会话，用 device_id 区分。
 service Driver {
-  // 自描述：插件信息、能力和参数 Schema。宿主启动 sidecar 后第一个调用它。
   rpc Describe(octavia.common.v1.Empty) returns (DriverInfo);
-  // 校验点位地址与数据类型是否合法，用于配置校验，不访问设备。
-  rpc ValidateAddress(ValidateAddressRequest) returns (ValidateAddressReply);
-  // 打开到一台设备的会话。参数按 Describe 返回的 Schema 校验过。
-  rpc OpenSession(OpenSessionRequest) returns (octavia.common.v1.OpenReply);
+  rpc ValidateAddress(PointRef) returns (Validation);
+  rpc OpenSession(ConnectRequest) returns (octavia.common.v1.Empty);
   rpc CloseSession(DeviceRef) returns (octavia.common.v1.Empty);
-  // 批量读取一台设备的点位，引擎按扫描组合并请求，单批不超过 max_batch。
-  rpc ReadBatch(ReadBatchRequest) returns (ReadBatchReply);
-  // 写一个点位。只有 supports_write 的驱动实现，且设备配置 write: true 时引擎才会调用。
-  rpc Write(WriteRequest) returns (WriteReply);
-  // 订阅型协议（OPC UA 订阅、MQTT）推送采样，引擎不再轮询这些点位。
-  rpc Subscribe(SubscribeRequest) returns (stream octavia.common.v1.SampleBatch);
+  rpc ReadBatch(ReadBatchRequest) returns (SampleBatch);
+  rpc Write(WriteRequest) returns (octavia.common.v1.Empty);
+  rpc Subscribe(ReadBatchRequest) returns (stream SampleBatch);
   rpc Health(octavia.common.v1.Empty) returns (octavia.common.v1.HealthReply);
 }
 
 message DriverInfo {
-  octavia.common.v1.PluginInfo plugin = 1;
-  bool supports_write = 2;
-  bool supports_subscribe = 3;
-  uint32 max_batch = 4;        // 单次 ReadBatch 的最大点数，0 表示不限
-}
-
-message ValidateAddressRequest {
-  string address = 1;
-  string data_type = 2;
-}
-
-message ValidateAddressReply {
-  bool ok = 1;
-  string message = 2;
-}
-
-message OpenSessionRequest {
-  string device_id = 1;
-  string channel_params_json = 2;  // 通道参数，例如 IP、串口
-  string device_params_json = 3;   // 设备参数，例如站号
-}
-
-message DeviceRef {
-  string device_id = 1;
+  octavia.common.v1.PluginInfo plugin = 1; // Common metadata
+  bool supports_write = 2; // Accepts Write
+  bool supports_subscribe = 3; // Supports streaming
+  uint32 max_batch = 4; // Maximum points per read, zero if unlimited
 }
 
 message PointRef {
-  uint32 handle = 1;      // 引擎内部索引，驱动在 Sample 里原样带回
-  string address = 2;     // 驱动自定义地址，例如 "40001"
-  string data_type = 3;   // float32 | int16 | uint16 | bool ...
-  string name = 4;
+  uint32 handle = 1; // Engine point handle
+  string address = 2; // Protocol address
+  string data_type = 3; // Protocol type name
+  string name = 4; // Display name
+}
+
+message Validation {
+  bool valid = 1; // Address and type are compatible
+  string message = 2; // Validation details
+}
+
+message ConnectRequest {
+  string device_id = 1; // Session key
+  string params_json = 2; // Device configuration JSON
+}
+
+message DeviceRef {
+  string device_id = 1; // Session key
 }
 
 message ReadBatchRequest {
-  string device_id = 1;
-  repeated PointRef points = 2;
+  string device_id = 1; // Session key
+  repeated PointRef points = 2; // Requested points
 }
 
-message ReadBatchReply {
-  // 每个请求点位一个采样；读不到的点位给出 Bad 质量码而不是省略。
-  repeated octavia.common.v1.Sample samples = 1;
-  // 整批失败（例如连接断开）时的说明；此时 samples 可以为空。
-  string error = 2;
+message SampleBatch {
+  repeated octavia.common.v1.Sample samples = 1; // Measurements indexed by handle
 }
 
 message WriteRequest {
-  string device_id = 1;
-  PointRef point = 2;
-  octavia.common.v1.Value value = 3;
-}
-
-message WriteReply {
-  bool ok = 1;
-  string message = 2;
-}
-
-message SubscribeRequest {
-  string device_id = 1;
-  repeated PointRef points = 2;
-  uint32 sampling_interval_ms = 3;
+  string device_id = 1; // Session key
+  PointRef point = 2; // Destination
+  octavia.common.v1.Value value = 3; // Desired value
 }

@@ -4,8 +4,6 @@ description = "Octavia 内核：注册表、调度器、实时总线、管线执
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
 publish = false
 
 [dependencies]

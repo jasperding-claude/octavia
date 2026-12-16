@@ -3,33 +3,20 @@ package octavia.sink.v1;
 
 import "common.proto";
 
-// 引擎与输出 sidecar（例如 MQTT）之间的契约。
 service Sink {
-  rpc Describe(octavia.common.v1.Empty) returns (SinkInfo);
-  rpc Open(OpenRequest) returns (octavia.common.v1.OpenReply);
-  // 发布一批采样与事件。acked_seq 之前（含）的批次已交给外部系统（例如 broker 已确认），
-  // 引擎据此推进断线补发的位置。重复收到已确认的 seq 时应幂等。
-  rpc Publish(PublishRequest) returns (PublishReply);
+  rpc Describe(octavia.common.v1.Empty) returns (octavia.common.v1.PluginInfo);
+  rpc Open(octavia.common.v1.OpenRequest) returns (octavia.common.v1.Empty);
+  rpc Publish(Batch) returns (octavia.common.v1.Empty);
   rpc Health(octavia.common.v1.Empty) returns (octavia.common.v1.HealthReply);
 }
 
-message SinkInfo {
-  octavia.common.v1.PluginInfo plugin = 1;
+message SinkSample {
+  string device_id = 1; // Originating device identity
+  string point_id = 2; // Permanent point identity
+  octavia.common.v1.Sample sample = 3; // Measurement
 }
 
-message OpenRequest {
-  string instance_id = 1;
-  string params_json = 2;      // 包括话题模板等实例参数
-}
-
-message PublishRequest {
-  uint64 seq = 1;
-  repeated octavia.common.v1.PointBinding bindings = 2;
-  repeated octavia.common.v1.Sample samples = 3;
-  repeated octavia.common.v1.Event events = 4;
-}
-
-message PublishReply {
-  uint64 acked_seq = 1;
-  string error = 2;
+message Batch {
+  repeated SinkSample samples = 1; // Measurements to publish
+  repeated octavia.common.v1.Event events = 2; // Events to publish
 }

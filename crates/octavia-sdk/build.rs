@@ -1,21 +1,13 @@
-//! 从仓库根目录的 proto/ 生成 gRPC 代码到 OUT_DIR。生成代码不提交进仓库。
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let protoc = protoc_bin_vendored::protoc_bin_path()?;
-    let proto_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto");
-    let files = [
-        "common.proto",
-        "driver.proto",
-        "storage.proto",
-        "sink.proto",
-    ]
-    .map(|f| proto_dir.join(f));
-    for f in &files {
-        println!("cargo:rerun-if-changed={}", f.display());
-    }
-    // 用 protoc-bin-vendored 自带的 protoc，开发机和 CI 不需要另装。
-    let mut config = prost_build::Config::new();
-    config.protoc_executable(protoc);
-    tonic_prost_build::configure().compile_with_config(config, &files, &[proto_dir])?;
+    let dir = "../../proto";
+    println!("cargo:rerun-if-changed={dir}");
+    let mut config = tonic_prost_build::Config::new();
+    config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
+    let files = ["common", "driver", "storage", "sink"].map(|name| format!("{dir}/{name}.proto"));
+    tonic_prost_build::configure()
+        .include_file("octavia.rs")
+        .generate_default_stubs(true)
+        .build_transport(false)
+        .compile_with_config(config, &files, &[dir.to_string()])?;
     Ok(())
 }

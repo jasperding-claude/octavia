@@ -57,13 +57,15 @@ octavia/
 │   ├── modbus/  opcua/  mqtt-sub/  simulator/  host/
 ├── storage/sqlite/
 ├── sinks/mqtt/
-├── processors/                # 10 个官方算子与模板，各自一个 crate，编译为 Wasm 组件（单独的 Cargo 工作区）
+├── processors/                # 10 个官方算子，各自一个 crate，编译为 Wasm 组件（单独的 Cargo 工作区；M0 只有验证工具链的 passthrough）
 ├── dotnet/DriverHost/         # C# 驱动宿主（从 poc 迁移并产品化）
-├── tests/                     # 跨进程集成测试、测试用插件与浸泡测试脚本（crate octavia-tests）
+├── tests/                     # 跨进程集成测试与浸泡测试脚本（crate octavia-tests）
 └── poc/                       # 冻结
 ```
 
 公共约定：
+
+- 测试与注释要求见验收文档第 1 节的 G-5 至 G-7：后端接口单元测试、数据库表注释与字段注释、前端自动化测试与 Playwright 测试。
 
 - 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
   - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
@@ -251,10 +253,11 @@ gRPC（`proto/`，包名 `octavia.*.v1`）：
 
 M0 定稿时补充的约定（以 `proto/` 为准）：
 
-- 质量码在协议里用 `uint32` 承载 16 位值（protobuf 没有 16 位整数），超过 `0xFFFF` 按 Bad / 无效值处理；子码常量在 `octavia-sdk` 的 `Quality` 里。
-- 采样只带点位句柄。存储与输出需要永久点位 id，由 `WriteBatch` / `Publish` 里的 `PointBinding` 列表给出：某个句柄第一次出现的那批带上它的对应关系，配置变更后引擎重发。
-- `OpenSession` 分开传通道参数和设备参数；`ReadBatch` 对读不到的点位返回 Bad 质量码而不是省略。
-- 生成代码的模块路径与包名对应，例如 `octavia_sdk::proto::driver::v1`。
+- 质量码在协议里是 `Quality { uint32 bits }`，只用低 16 位（protobuf 没有 16 位整数）；高 2 位为 3 或超出 16 位的值，转换成 SDK 的 `Quality` 时报错。子码常量在 `octavia-sdk` 的 `Quality` 里，按 1–8 编号。
+- 驱动返回的采样只带点位句柄。存储与输出需要永久身份，由引擎在批次里给出：`storage.proto` 的 `StoredSample` 带 `point_id`，`sink.proto` 的 `SinkSample` 带 `device_id` 与 `point_id`（MQTT 输出用它们拼话题）。
+- `OpenSession` 的参数是 `device_id` 与设备配置 JSON（`params_json`）。
+- 事件类型与严重度枚举的 0 值是 `UNSPECIFIED`，转换时未指定的值报错。
+- 生成代码通过 `octavia_sdk::proto::{common, driver, storage, sink}` 引用。
 
 相对 PoC 的 `driver.proto`：值改为 `Value` 联合类型；增加 `Write`、`Subscribe`、`ValidateAddress`、`Health`；`Describe` 增加 `max_batch`、`sdk_version`。
 
@@ -318,6 +321,7 @@ OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项
 - 存储策略在引擎侧执行，sidecar 只管写：`all`、`on-change`（带死区）、`sample`（按周期抽样）、`alarm-only`。
 - 查询降采样：`Query` 带 `buckets` 参数时，按时间分桶返回每桶 min / max / avg / last，返回行数不超过桶数。
 - 事件表 `events`，按时间与类型索引。
+- 每张表和每个字段都写注释（验收条件 G-6）：注释写在 `CREATE TABLE` 语句内的 `--` 行里，SQLite 会原样保存在 `sqlite_schema` 中，可以从库里查到。
 
 ### 8.2 MQTT Sink sidecar
 
@@ -427,6 +431,8 @@ M8 只依赖 M3，可以和 M4–M7 交错进行。
 - 每个里程碑开始前，我（Claude）把本文对应小节拆成交给 Codex 的任务说明：要改的 crate、接口、要写的单元测试、验收用例编号。
 - Codex 实现代码和单元测试；我按验收文档逐条执行自动化用例并审查代码，未通过的退回修改。
 - 需要真实硬件的用例（验收文档里标为「现场」）由你执行，我准备步骤和记录表。
+- 一个里程碑同一时间只由一个会话负责，开工前先确认没有别的会话或打开的 PR 在做同一个里程碑，避免两套实现互相冲突。
+- 开 PR 前先把最新的 `main` 合入工作分支，解决冲突并重新通过构建、测试和验收后再提交；带 `auto-merge` 标签的 PR 按创建顺序自动合并，有冲突的会被跳过。
 
 ## 13. 待确认问题
 

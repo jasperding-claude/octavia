@@ -4,8 +4,6 @@ description = "Octavia MCP Server：工具、资源、鉴权、审计"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
 publish = false
 
 [dependencies]
