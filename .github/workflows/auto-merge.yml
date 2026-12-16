@@ -1,6 +1,7 @@
 name: Auto-merge labeled PRs
 
-# 每 10 分钟运行一次：合并带 auto-merge 标签的 PR，再删除已合并 PR 的分支。
+# 每 10 分钟运行一次：按创建顺序合并带 auto-merge 标签且 CI 通过的 PR，再删除已合并 PR 的分支。
+# 前面的 PR 没合并（CI 未通过、CI 未跑完、有冲突、草稿），后面的都不合并，等下次运行。
 # 也可以在 Actions 页面手动触发。
 on:
   schedule:
@@ -10,6 +11,8 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  checks: read
+  statuses: read
 
 concurrency:
   group: auto-merge
@@ -24,38 +27,68 @@ jobs:
       LABEL: auto-merge
       BASE: main
     steps:
-      - name: Merge open PRs labeled "auto-merge"
+      - name: Merge labeled PRs in order once CI passes
         run: |
           set -euo pipefail
-          # 按 PR 创建时间从早到晚依次合并
+          # 带标签的 PR 按创建时间从早到晚排队，草稿也排在队里
           prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&sort=created&direction=asc&per_page=100" \
-            --jq ".[] | select(.draft == false) | select(any(.labels[]; .name == \"$LABEL\")) | .number")
+            --jq ".[] | select(any(.labels[]; .name == \"$LABEL\")) | .number")
           if [ -z "$prs" ]; then
-            echo "没有带 $LABEL 标签的可合并 PR。"
+            echo "没有带 $LABEL 标签的 PR。"
             exit 0
           fi
-          failed=0
+          echo "待合并队列：$(echo $prs)"
+
+          # CI 状态：success / pending / failure。没有任何检查时视为还没跑，按 pending 处理。
+          ci_state() {
+            local sha=$1 runs statuses
+            runs=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" \
+              --jq '[.check_runs[] | {status, conclusion}]')
+            statuses=$(gh api "repos/$REPO/commits/$sha/status" --jq '[.statuses[] | .state]')
+            jq -rn --argjson r "$runs" --argjson s "$statuses" '
+              if ($r | length) + ($s | length) == 0 then "pending"
+              elif any($r[]; .status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))
+                or any($s[]; IN("failure", "error")) then "failure"
+              elif any($r[]; .status != "completed") or any($s[]; . == "pending") then "pending"
+              else "success" end'
+          }
+
           for n in $prs; do
-            # mergeable 由 GitHub 异步计算，可能需要等几秒
+            pr=$(gh api "repos/$REPO/pulls/$n")
+            if [ "$(jq -r .draft <<<"$pr")" = "true" ]; then
+              echo "::warning::PR #$n 是草稿，停止合并，后面的 PR 等它先合并。"
+              exit 0
+            fi
+            sha=$(jq -r .head.sha <<<"$pr")
+            ci=$(ci_state "$sha")
+            if [ "$ci" = "pending" ]; then
+              echo "PR #$n 的 CI 还没跑完，停止合并，下次运行再看。"
+              exit 0
+            fi
+            if [ "$ci" = "failure" ]; then
+              echo "::warning::PR #$n 的 CI 未通过，停止合并，后面的 PR 等它修好或去掉标签。"
+              exit 0
+            fi
+            # mergeable 由 GitHub 异步计算，前一个 PR 刚合并时需要等几秒
             mergeable=null
-            for i in 1 2 3 4 5; do
+            for i in 1 2 3 4 5 6; do
               mergeable=$(gh api "repos/$REPO/pulls/$n" --jq '.mergeable')
               [ "$mergeable" != "null" ] && break
               sleep 5
             done
             if [ "$mergeable" != "true" ]; then
-              echo "::warning::PR #$n 有冲突或状态未知（mergeable=$mergeable），跳过。"
-              continue
+              echo "::warning::PR #$n 有冲突或状态未知（mergeable=$mergeable），停止合并，后面的 PR 等它解决。"
+              exit 0
             fi
-            echo "合并 PR #$n ..."
-            if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge >/dev/null; then
+            echo "合并 PR #$n（CI 已通过）..."
+            # 带上 sha：CI 通过后又有新提交时 GitHub 会拒绝合并
+            if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge -f sha="$sha" >/dev/null; then
               echo "PR #$n 已合并。"
             else
-              echo "::error::PR #$n 合并失败。"
-              failed=1
+              echo "::error::PR #$n 合并失败，停止合并。"
+              exit 1
             fi
           done
-          exit $failed
 
       - name: Delete branches of merged PRs
         if: always()
