@@ -1,0 +1,18 @@
+[package]
+name = "octavia-engine"
+description = "Octavia 引擎可执行程序"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "octavia-engine"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true
