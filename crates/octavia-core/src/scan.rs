@@ -122,7 +122,9 @@ impl DeviceTask {
                     continue;
                 }
                 Ok((client, max)) => {
-                    attempt = 0;
+                    if !self.subscribe {
+                        attempt = 0;
+                    }
                     self.state(State::Online);
                     loop {
                         let current = groups.borrow_and_update().clone();
@@ -151,7 +153,7 @@ impl DeviceTask {
                             tokio::select! {
                             _ = groups.changed() => break false,
                             Some(ok) = rx.recv() => {
-                                failures = if ok { 0 } else { failures + 1 };
+                                failures = if ok { attempt = 0; 0 } else { failures + 1 };
                                 if failures >= 3 { break true }
                             }
                             _ = watchdog.tick() => {
@@ -192,6 +194,11 @@ impl DeviceTask {
                                     value,
                                     quality: Quality::bad(Quality::COMM_FAILURE),
                                 })
+                            }
+                            if self.subscribe {
+                                self.state(State::Backoff);
+                                sleep(self.options.retry_delay(attempt)).await;
+                                attempt = attempt.saturating_add(1);
                             }
                             break;
                         }

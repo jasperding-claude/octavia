@@ -183,6 +183,7 @@ fn calculate(old: &ConfigDocument, new: &ConfigDocument) -> (ConfigDiff, ChangeP
                     if d == nd
                         && (p.address != q.address
                             || p.data_type != q.data_type
+                            || p.length != q.length
                             || p.scan != q.scan) =>
                 {
                     Scope::Rebuild

@@ -1,0 +1,20 @@
+[package]
+name = "octavia-driver-mqtt-sub"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+octavia-sdk = {path="../../crates/octavia-sdk"}
+serde_json.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tokio-stream.workspace = true
+rumqttc={version="0.25",default-features=false,features=["use-rustls-no-provider"]}
+rustls={version="0.23",default-features=false,features=["aws_lc_rs"]}
+chrono="0.4"
