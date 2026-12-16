@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+wasmtime.workspace = true
 octavia-sdk = {path="../octavia-sdk"}
 octavia-config = {path="../octavia-config"}
 anyhow.workspace = true

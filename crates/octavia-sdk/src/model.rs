@@ -85,6 +85,8 @@ impl TryFrom<pb::Quality> for Quality {
 pub type PointHandle = u32;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
+    /// Internal alarm bits LL, L, H, HH (low to high). Not serialized to protobuf.
+    pub flags: u32,
     pub point: PointHandle,
     pub source_ts: i64,
     pub server_ts: i64,
@@ -106,6 +108,7 @@ impl TryFrom<pb::Sample> for Sample {
     type Error = ModelError;
     fn try_from(s: pb::Sample) -> Result<Self, Self::Error> {
         Ok(Self {
+            flags: 0,
             point: s.point,
             source_ts: s.source_ts,
             server_ts: s.server_ts,
@@ -193,6 +196,7 @@ mod tests {
                 value
             );
             let s = Sample {
+                flags: 0,
                 point: u32::MAX,
                 source_ts: -1,
                 server_ts: 123,

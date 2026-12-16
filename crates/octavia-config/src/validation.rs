@@ -129,6 +129,14 @@ impl Checks<'_> {
                 let schema = self
                     .catalog
                     .params_schema(&p.id, &p.req)
+                    .or_else(|| {
+                        if key == "use" && !p.id.contains('.') {
+                            self.catalog
+                                .params_schema(&format!("octavia.processor.{}", p.id), &p.req)
+                        } else {
+                            None
+                        }
+                    })
                     .ok_or_else(|| format!("missing plugin {}", p.id))?;
                 jsonschema::validator_for(&schema).map_err(|e| e.to_string())
             });
@@ -149,14 +157,50 @@ impl Checks<'_> {
     fn pipeline(&mut self, doc: &ConfigDocument, steps: &[Step], path: &str) {
         for (i, s) in steps.iter().enumerate() {
             let p = format!("{path}/{i}");
+            if let Err(e) = s.alarm_levels() {
+                self.errors.push(error(&p, e.to_string()))
+            }
             if let Some(name) = s.operator.strip_prefix("tpl/") {
+                if let Some(value) = s.params.get("overrides") {
+                    match serde_json::from_value::<Vec<Step>>(value.clone()) {
+                        Ok(overrides) => self.pipeline(doc, &overrides, &format!("{p}/overrides")),
+                        Err(e) => self.errors.push(error(&format!("{p}/overrides"), e)),
+                    }
+                }
                 if !doc.pipeline_templates.contains_key(name) {
                     self.errors
                         .push(error(&format!("{p}/use"), "unknown template"))
                 }
             } else {
                 match s.operator.parse() {
-                    Ok(plugin) => self.plugin(&plugin, &s.params, &p, "use"),
+                    Ok(plugin) => {
+                        // Older plugin schemas reject additional properties.
+                        // Core-owned fields were checked by alarm_levels above.
+                        if matches!(
+                            s.operator.split('@').next(),
+                            Some("alarm" | "octavia.processor.alarm")
+                        ) {
+                            let mut params = s.params.clone();
+                            for key in [
+                                "delay",
+                                "delayLl",
+                                "delayL",
+                                "delayH",
+                                "delayHh",
+                                "severity",
+                                "severityLl",
+                                "severityL",
+                                "severityH",
+                                "severityHh",
+                                "message",
+                            ] {
+                                params.remove(key);
+                            }
+                            self.plugin(&plugin, &params, &p, "use")
+                        } else {
+                            self.plugin(&plugin, &s.params, &p, "use")
+                        }
+                    }
                     Err(e) => self.errors.push(error(&format!("{p}/use"), e)),
                 }
             }

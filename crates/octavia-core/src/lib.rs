@@ -1,3 +1,511 @@
-//! Octavia 内核。
-//!
-//! 阶段 1 在 M3–M6 实现，见 `docs/phase1-design.md`。M0 只建立 crate 骨架。
+//! One supervisor per resolved driver version across channels, one session per device.
+//! Set device params.mode to "subscribe" for push delivery per scan period.
+//! Pass validated documents and their corresponding config plans.
+mod alarm;
+mod events;
+pub mod pipeline;
+mod scan;
+pub use alarm::{AlarmError, AlarmState, AlarmView};
+pub use events::EventSubscription;
+use events::Events;
+use octavia_config::{Action, ChangePlan, ConfigDocument};
+use octavia_plugin_host::{EventPublisher, PluginCatalog, SidecarSupervisor};
+use octavia_sdk::{
+    proto::{
+        common::Empty,
+        driver::{driver_client::DriverClient, *},
+    },
+    Event, EventKind, Quality, Sample, Severity, Value,
+};
+use parking_lot::{Mutex, RwLock};
+use scan::*;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+        Arc,
+    },
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+    time::{timeout, Instant},
+};
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Pipeline(#[from] anyhow::Error),
+    #[error("driver unavailable: {0}")]
+    Driver(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("point handles exhausted")]
+    Exhausted,
+    #[error("scan and watchdog periods must be positive")]
+    Period,
+    #[error("configuration requires engine restart")]
+    Restart,
+}
+#[derive(Clone, Copy)]
+pub enum Policy {
+    DropOldest,
+    TryOrCount,
+}
+pub struct Feed {
+    pub receiver: async_channel::Receiver<Sample>,
+    pub dropped: Arc<AtomicU64>,
+}
+struct Output {
+    tx: async_channel::Sender<Sample>,
+    policy: Policy,
+    count: Arc<AtomicU64>,
+}
+#[derive(Default, Clone)]
+pub struct Bus(Arc<RwLock<Vec<Output>>>);
+impl Bus {
+    pub fn subscribe(&self, capacity: usize, policy: Policy) -> Feed {
+        let (tx, receiver) = async_channel::bounded(capacity.max(1));
+        let dropped = Arc::default();
+        let mut outputs = self.0.write();
+        outputs.retain(|o| !o.tx.is_closed());
+        outputs.push(Output {
+            tx,
+            policy,
+            count: Arc::clone(&dropped),
+        });
+        Feed { receiver, dropped }
+    }
+    fn publish(&self, s: Sample) {
+        for o in self.0.read().iter() {
+            let lost = match o.policy {
+                Policy::DropOldest => matches!(o.tx.force_send(s.clone()), Ok(Some(_))),
+                Policy::TryOrCount => o.tx.try_send(s.clone()).is_err(),
+            };
+            if lost {
+                o.count.fetch_add(1, Relaxed);
+            }
+        }
+    }
+}
+#[derive(Default, Clone, Debug)]
+pub struct Stats {
+    pub reads: u64,
+    pub failures: u64,
+    pub skipped: u64,
+    pub samples: u64,
+    pub last_error: Option<String>,
+    pub p50: Duration,
+    pub p99: Duration,
+    window: VecDeque<Duration>,
+}
+impl Stats {
+    fn record(&mut self, time: Duration, result: &Result<usize, tonic::Status>) {
+        self.reads += 1;
+        if self.window.len() == 512 {
+            self.window.pop_front();
+        }
+        self.window.push_back(time);
+        match result {
+            Ok(n) => self.samples += *n as u64,
+            Err(e) => {
+                self.failures += 1;
+                self.last_error = Some(e.to_string())
+            }
+        }
+    }
+    fn snapshot(&self) -> Self {
+        let mut s = self.clone();
+        let v = s.window.make_contiguous();
+        v.sort_unstable();
+        if !v.is_empty() {
+            s.p50 = v[(v.len() - 1) / 2];
+            s.p99 = v[(99 * v.len()).div_ceil(100) - 1]
+        }
+        s
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum State {
+    #[default]
+    Disconnected,
+    Connecting,
+    Online,
+    Degraded,
+    Backoff,
+}
+#[derive(Default)]
+pub struct DeviceStats {
+    pub operators: HashMap<String, Stats>,
+    pub state: State,
+    pub total: Stats,
+    pub groups: HashMap<String, Stats>,
+}
+#[derive(Clone)]
+pub struct Options {
+    pub shards: usize,
+    pub limits: octavia_plugin_host::wasm::Limits,
+    pub cache_capacity: usize,
+    pub initial_backoff: Duration,
+    pub max_backoff: Duration,
+    pub watchdog_period: Duration,
+    pub stall_timeout: Duration,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            shards: std::thread::available_parallelism().map_or(1, usize::from),
+            limits: Default::default(),
+            cache_capacity: 65536,
+            initial_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(60),
+            watchdog_period: Duration::from_secs(1),
+            stall_timeout: Duration::from_secs(10),
+        }
+    }
+}
+impl Options {
+    pub fn retry_delay(&self, n: u32) -> Duration {
+        self.initial_backoff
+            .saturating_mul(1 << n.min(31))
+            .min(self.max_backoff)
+            .mul_f64(0.8 + rand::random::<f64>() * 0.4)
+    }
+}
+type Cache = Arc<RwLock<HashMap<u32, Option<Sample>>>>;
+struct Running {
+    channel: String,
+    host: Arc<SidecarSupervisor>,
+    task: JoinHandle<()>,
+    stats: Arc<Mutex<DeviceStats>>,
+    groups: watch::Sender<Vec<Group>>,
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.task.abort()
+    }
+}
+pub struct Core {
+    pub pipeline: pipeline::Pipeline,
+    pub bus: Bus,
+    cache: Cache,
+    handles: HashMap<String, u32>,
+    devices: HashMap<String, Running>,
+    hosts: HashMap<String, Arc<SidecarSupervisor>>,
+    catalog: Arc<PluginCatalog>,
+    path: PathBuf,
+    options: Options,
+    events: Events,
+    alarms: alarm::Worker,
+}
+impl Core {
+    pub async fn start(
+        doc: ConfigDocument,
+        catalog: PluginCatalog,
+        path: PathBuf,
+        events: mpsc::Sender<Event>,
+        options: Options,
+    ) -> Result<Self, Error> {
+        let stream = Events::new();
+        stream.forward(events);
+        let alarms = alarm::Worker::start(path.clone(), stream.clone());
+        let bus = Bus::default();
+        let feed = bus.subscribe(options.cache_capacity, Policy::DropOldest);
+        let cache: Cache = Arc::default();
+        let map = cache.clone();
+        tokio::spawn(async move {
+            while let Ok(s) = feed.receiver.recv().await {
+                if let Some(slot) = map.write().get_mut(&s.point) {
+                    *slot = Some(s)
+                }
+            }
+        });
+        let catalog = Arc::new(catalog);
+        let mut core = Self {
+            pipeline: pipeline::Pipeline::new(
+                catalog.clone(),
+                options.shards,
+                options.limits,
+                stream.clone(),
+            ),
+            bus,
+            cache,
+            handles: HashMap::new(),
+            devices: HashMap::new(),
+            hosts: HashMap::new(),
+            catalog,
+            path,
+            options,
+            events: stream,
+            alarms,
+        };
+        core.apply(doc, ChangePlan::default()).await?;
+        Ok(core)
+    }
+    pub fn handle(&self, id: &str) -> Option<u32> {
+        self.handles.get(id).copied()
+    }
+    pub fn latest(&self, h: u32) -> Option<Sample> {
+        self.cache.read().get(&h)?.clone()
+    }
+    pub fn stats(&self) -> HashMap<String, DeviceStats> {
+        self.devices
+            .iter()
+            .map(|(id, d)| {
+                let s = d.stats.lock();
+                (
+                    id.clone(),
+                    DeviceStats {
+                        operators: self.pipeline.stats(id),
+                        state: s.state,
+                        total: s.total.snapshot(),
+                        groups: s
+                            .groups
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.snapshot()))
+                            .collect(),
+                    },
+                )
+            })
+            .collect()
+    }
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn stall_scan_for_test(&self, id: &str, name: &str) {
+        for g in self.devices[id]
+            .groups
+            .borrow()
+            .iter()
+            .filter(|g| g.name == name)
+        {
+            g.stall.store(true, Relaxed)
+        }
+    }
+    async fn stop_device(&mut self, id: &str) {
+        if let Some(mut d) = self.devices.remove(id) {
+            d.task.abort();
+            let _ = (&mut d.task).await;
+            if let Some(ch) = d.host.channel() {
+                let _ = timeout(
+                    Duration::from_secs(3),
+                    DriverClient::new(ch).close_session(DeviceRef {
+                        device_id: id.into(),
+                    }),
+                )
+                .await;
+            }
+            transition(id, &d.stats, &self.events, State::Disconnected);
+        }
+    }
+    pub async fn shutdown(mut self) {
+        for id in self.devices.keys().cloned().collect::<Vec<_>>() {
+            self.stop_device(&id).await
+        }
+        self.alarms.stop().await;
+        for host in self.hosts.into_values() {
+            if let Ok(h) = Arc::try_unwrap(host) {
+                h.stop().await
+            }
+        }
+    }
+    pub async fn apply(&mut self, doc: ConfigDocument, plan: ChangePlan) -> Result<(), Error> {
+        if plan.requires_engine_restart {
+            return Err(Error::Restart);
+        }
+        if self.options.watchdog_period.is_zero()
+            || doc
+                .channels
+                .iter()
+                .flat_map(|c| &c.devices)
+                .flat_map(|d| d.scan_groups.values())
+                .any(|p| p.0.is_zero())
+        {
+            return Err(Error::Period);
+        }
+        let mut keys = HashMap::new();
+        for c in &doc.channels {
+            let plugin = self
+                .catalog
+                .resolve_ref(&c.driver)
+                .ok_or_else(|| Error::Driver(c.driver.id.clone()))?;
+            let key = format!("{}@{}", plugin.manifest.id, plugin.manifest.version);
+            if !self.hosts.contains_key(&key) {
+                let host = SidecarSupervisor::start(
+                    plugin.clone(),
+                    Uuid::new_v4().simple().to_string(),
+                    &self.path,
+                    Default::default(),
+                    self.events.clone(),
+                )
+                .await?;
+                self.hosts.insert(key.clone(), Arc::new(host));
+            }
+            keys.insert(c.id.clone(), key);
+        }
+        let mut reconnect = HashSet::new();
+        let mut rebuild = HashSet::new();
+        let mut channels = HashSet::new();
+        for a in plan.actions {
+            match a {
+                Action::RestartChannel { channel } => {
+                    channels.insert(channel);
+                }
+                Action::ReconnectDevice { device } => {
+                    reconnect.insert(device);
+                }
+                Action::UpdatePoints { device } | Action::RebuildScan { device } => {
+                    rebuild.insert(device);
+                }
+                _ => (),
+            }
+        }
+        let mut handles = HashMap::new();
+        for c in &doc.channels {
+            for d in &c.devices {
+                if channels.contains(&c.id) {
+                    reconnect.insert(d.id.clone());
+                }
+                for p in &d.points {
+                    let h = if let Some(h) = self.handle(&p.id) {
+                        h
+                    } else {
+                        // Never recycle a handle, even if the engine recreates Core.
+                        static LAST_HANDLE: AtomicU32 = AtomicU32::new(0);
+                        LAST_HANDLE
+                            .fetch_update(Relaxed, Relaxed, |v| v.checked_add(1))
+                            .map_err(|_| Error::Exhausted)?
+                            + 1
+                    };
+                    handles.insert(p.id.clone(), h);
+                }
+            }
+        }
+        for (id, d) in &self.devices {
+            if channels.contains(&d.channel) {
+                reconnect.insert(id.clone());
+            }
+        }
+        for d in doc.channels.iter().flat_map(|c| &c.devices) {
+            if !self.devices.contains_key(&d.id)
+                || rebuild.contains(&d.id)
+                || reconnect.contains(&d.id)
+            {
+                self.pipeline
+                    .configure(
+                        d.id.clone(),
+                        d.points
+                            .iter()
+                            .map(|p| (handles[&p.id], p.pipeline.clone()))
+                            .collect(),
+                        doc.pipeline_templates.clone(),
+                    )
+                    .await?;
+            }
+        }
+        for id in reconnect {
+            self.stop_device(&id).await
+        }
+        {
+            let mut cache = self.cache.write();
+            for (id, h) in &self.handles {
+                if !handles.contains_key(id) {
+                    cache.remove(h);
+                }
+            }
+            for h in handles.values() {
+                cache.entry(*h).or_default();
+            }
+        }
+        self.alarms.configure(&doc, &handles).await?;
+        self.handles = handles;
+        for c in doc.channels {
+            let host = self.hosts[&keys[&c.id]].clone();
+            for d in c.devices {
+                if self.devices.contains_key(&d.id) && !rebuild.contains(&d.id) {
+                    continue;
+                }
+                let mut groups = vec![];
+                for (name, period) in d.scan_groups {
+                    let points: Vec<_> = d
+                        .points
+                        .iter()
+                        .filter(|p| p.scan == name)
+                        .map(|p| PointRef {
+                            handle: self.handles[&p.id],
+                            address: p.address.clone(),
+                            name: p.name.clone(),
+                            data_type: p.data_type.clone(),
+                        })
+                        .collect();
+                    if !points.is_empty() {
+                        groups.push(Group::new(name, period.0, points))
+                    }
+                }
+                if let Some(active) = self.devices.get(&d.id) {
+                    active.groups.send_replace(groups);
+                    continue;
+                }
+                let mut params = c.params.clone();
+                params.extend(d.extra);
+                params.extend(d.params);
+                let subscribe = params.get("mode").is_some_and(|v| v == "subscribe");
+                let (groups, rx) = watch::channel(groups);
+                let stats = Arc::default();
+                let device = DeviceTask {
+                    alarms: self.alarms.clone(),
+                    pipeline: self.pipeline.clone(),
+                    cache: self.cache.clone(),
+                    id: d.id.clone(),
+                    host: host.clone(),
+                    bus: self.bus.clone(),
+                    events: self.events.clone(),
+                    stats: Arc::clone(&stats),
+                    options: self.options.clone(),
+                    params: serde_json::json!(params).to_string(),
+                    subscribe,
+                };
+                let task = tokio::spawn(Arc::new(device).run(rx));
+                self.devices.insert(
+                    d.id,
+                    Running {
+                        channel: c.id.clone(),
+                        host: host.clone(),
+                        task,
+                        stats,
+                        groups,
+                    },
+                );
+            }
+        }
+        self.hosts.retain(|k, _| keys.values().any(|v| v == k));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_feeds_are_independent() {
+        let bus = Bus::default();
+        let newest = bus.subscribe(1, Policy::DropOldest);
+        let oldest = bus.subscribe(1, Policy::TryOrCount);
+        for point in 1..4 {
+            bus.publish(Sample {
+                flags: 0,
+                point,
+                source_ts: 0,
+                server_ts: 0,
+                value: Value::Bool(true),
+                quality: Quality::good(),
+            })
+        }
+        assert_eq!(newest.receiver.try_recv().ok().map(|s| s.point), Some(3));
+        assert_eq!(oldest.receiver.try_recv().ok().map(|s| s.point), Some(1));
+        assert_eq!(oldest.dropped.load(Relaxed), 2);
+        assert_eq!(newest.dropped.load(Relaxed), 2)
+    }
+}

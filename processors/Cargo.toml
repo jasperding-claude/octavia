@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["passthrough"]
+members = ["passthrough", "scale", "expr", "null-filter", "range", "spike", "smooth", "deadband", "round", "freeze", "alarm", "testing/runaway", "testing/hungry"]
+
+default-members = ["passthrough", "scale", "expr", "null-filter", "range", "spike", "smooth", "deadband", "round", "freeze", "alarm"]
 
 [workspace.lints]
 rust.unsafe_code = "deny"

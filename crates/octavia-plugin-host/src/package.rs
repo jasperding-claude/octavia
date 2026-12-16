@@ -220,7 +220,7 @@ impl PluginCatalog {
             serde_json::json!({"reason":reason.to_string()}),
         ))
     }
-    fn inspect(&self, dir: &Path) -> Result<InstalledPlugin> {
+    pub fn inspect(&self, dir: &Path) -> Result<InstalledPlugin> {
         if !dir.symlink_metadata()?.is_dir() {
             return Err(invalid("expected version directory"));
         }

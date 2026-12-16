@@ -55,6 +55,16 @@ impl Default for SupervisorConfig {
     }
 }
 
+/// Nonblocking event destination for supervised plugins.
+pub trait EventPublisher: Send + Sync + 'static {
+    fn publish(&self, event: Event);
+}
+impl EventPublisher for mpsc::UnboundedSender<Event> {
+    fn publish(&self, event: Event) {
+        let _ = self.send(event);
+    }
+}
+
 pub struct SidecarSupervisor {
     control: mpsc::UnboundedSender<()>,
     state: watch::Receiver<State>,
@@ -66,7 +76,7 @@ struct Worker {
     instance: String,
     path: PathBuf,
     config: SupervisorConfig,
-    events: mpsc::UnboundedSender<Event>,
+    events: Box<dyn EventPublisher>,
     state: watch::Sender<State>,
     connection: watch::Sender<Option<(u32, Channel)>>,
     metrics: watch::Sender<Option<SidecarMetrics>>,
@@ -77,7 +87,7 @@ impl SidecarSupervisor {
         instance: String,
         runtime_dir: &Path,
         config: SupervisorConfig,
-        events: mpsc::UnboundedSender<Event>,
+        events: impl EventPublisher,
     ) -> io::Result<Self> {
         if !simple(&instance)
             || !matches!(plugin.manifest.runtime, Runtime::Sidecar { .. })
@@ -110,7 +120,7 @@ impl SidecarSupervisor {
                 instance,
                 path,
                 config,
-                events,
+                events: Box::new(events),
                 state,
                 connection,
                 metrics,
@@ -153,7 +163,7 @@ impl Worker {
             State::Failed => Severity::Major,
             _ => Severity::Info,
         };
-        let _ = self.events.send(event(
+        self.events.publish(event(
             self.instance.clone(),
             severity,
             serde_json::json!({"state":format!("{state:?}"),"reason":reason}),

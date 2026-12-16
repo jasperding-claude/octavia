@@ -21,3 +21,4 @@ fn event(source: String, severity: Severity, payload: serde_json::Value) -> Even
         payload,
     }
 }
+pub mod wasm;

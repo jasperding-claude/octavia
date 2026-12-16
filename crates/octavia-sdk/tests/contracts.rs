@@ -16,3 +16,18 @@ fn ac_m0_03_wit_contract() {
         ));
     }
 }
+
+#[test]
+fn ac_m3_subscribe_period_wire_compatibility() -> Result<(), prost::DecodeError> {
+    use octavia_sdk::proto::driver::ReadBatchRequest;
+    use prost::Message;
+    // A pre-M3 polling request omits field 3.
+    let mut request = ReadBatchRequest::decode(&b"\x0a\x01d"[..])?;
+    assert_eq!(request.device_id, "d");
+    assert_eq!(request.period_ms, 0);
+    request.period_ms = 250;
+    let bytes = request.encode_to_vec();
+    assert_eq!(bytes, b"\x0a\x01d\x18\xfa\x01");
+    assert_eq!(ReadBatchRequest::decode(&bytes[..])?, request);
+    Ok(())
+}

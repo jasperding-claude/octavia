@@ -45,6 +45,7 @@ message DeviceRef {
 message ReadBatchRequest {
   string device_id = 1; // Session key
   repeated PointRef points = 2; // Requested points
+  uint64 period_ms = 3; // Subscribe interval, ignored by ReadBatch
 }
 
 message SampleBatch {
