@@ -3,6 +3,7 @@ use serde_json::json;
 use tokio::sync::broadcast;
 
 struct Inner {
+    storage: Mutex<storage_policy::Hub>,
     tx: broadcast::Sender<Event>,
     ring: Mutex<VecDeque<Event>>,
     lost: AtomicU64,
@@ -34,8 +35,12 @@ impl EventSubscription {
     }
 }
 impl Events {
+    pub fn storage(&self) -> parking_lot::MutexGuard<'_, storage_policy::Hub> {
+        self.0.storage.lock()
+    }
     pub fn new() -> Self {
         Self(Arc::new(Inner {
+            storage: Default::default(),
             tx: broadcast::channel(1024).0,
             ring: Default::default(),
             lost: Default::default(),
@@ -44,6 +49,9 @@ impl Events {
 }
 impl EventPublisher for Events {
     fn publish(&self, e: Event) {
+        for tx in self.storage().outputs.values() {
+            let _ = tx.send(wal::Input::Event(e.clone().into()));
+        }
         let mut ring = self.0.ring.lock();
         if ring.len() == 500 {
             ring.pop_front();

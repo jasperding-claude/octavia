@@ -253,7 +253,7 @@ impl DeviceTask {
                             .process(&self.id, samples)
                             .await
                             .map_err(|e| Status::internal(e.to_string()))?;
-                        self.alarms.samples(&processed);
+                        self.alarms.process(&self.events, &processed).await;
                         for s in processed {
                             self.bus.publish(s)
                         }

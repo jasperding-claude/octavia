@@ -322,3 +322,43 @@ fn ac_m1_02_multiple_formats() {
         ],
     )
 }
+#[test]
+fn storage_and_buffer_schema() {
+    let mut v = raw();
+    let p = "/channels/0/devices/0/points/0";
+    for invalid in [
+        json!({"mode":"on-change","deadband":-1}),
+        json!({"mode":"sample"}),
+        json!({"mode":"sample","period":"99ms"}),
+        json!({"mode":"bogus"}),
+    ] {
+        v.pointer_mut(p).unwrap()["storage"] = invalid;
+        assert!(parse_value(v.clone(), &catalog()).is_err());
+    }
+    let point = v.pointer_mut(p).unwrap();
+    point["storage"] = json!({"mode":"sample","period":"100ms"});
+    point["priority"] = json!("low");
+    let d = parse_value(v.clone(), &catalog()).unwrap();
+    assert_eq!(d.engine.buffer, Buffer::default());
+    assert_eq!(d.channels[0].devices[0].points[0].priority, Priority::Low);
+    v.pointer_mut(p).unwrap()["priority"] = json!(3);
+    assert!(parse_value(v.clone(), &catalog()).is_err());
+    v.pointer_mut(p)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("priority");
+    v.pointer_mut(p)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("storage");
+    v["engine"] = json!({"buffer":{"capacityBytes":5,"segmentBytes":1,"spillAfter":"1s"}});
+    let d = parse_value(v, &catalog()).unwrap();
+    assert_eq!(d.engine.buffer.spill_after.0, Duration::from_secs(1));
+    let point = &d.channels[0].devices[0].points[0];
+    assert_eq!(
+        (point.priority, point.storage),
+        (Priority::Normal, StoragePolicy::All)
+    );
+}

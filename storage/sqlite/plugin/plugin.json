@@ -1,0 +1,16 @@
+{
+  "id": "octavia.storage.sqlite",
+  "version": "0.1.0",
+  "kind": "storage",
+  "sdk": "^0.1",
+  "runtime": "sidecar",
+  "entry": {
+    "exec": "octavia-storage-sqlite"
+  },
+  "platforms": [
+    "linux-x64",
+    "linux-arm64",
+    "win-x64"
+  ],
+  "edition": "community"
+}

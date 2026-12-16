@@ -5,6 +5,21 @@ mod alarm;
 mod events;
 pub mod pipeline;
 mod scan;
+mod storage;
+mod storage_policy;
+mod wal;
+pub use wal::StorageStats;
+#[derive(Default)]
+pub struct CoreStats {
+    pub devices: HashMap<String, DeviceStats>,
+    pub storage: HashMap<String, StorageStats>,
+}
+impl std::ops::Deref for CoreStats {
+    type Target = HashMap<String, DeviceStats>;
+    fn deref(&self) -> &Self::Target {
+        &self.devices
+    }
+}
 pub use alarm::{AlarmError, AlarmState, AlarmView};
 pub use events::EventSubscription;
 use events::Events;
@@ -189,6 +204,7 @@ impl Drop for Running {
     }
 }
 pub struct Core {
+    storage: Vec<storage::Instance>,
     pub pipeline: pipeline::Pipeline,
     pub bus: Bus,
     cache: Cache,
@@ -225,6 +241,7 @@ impl Core {
         });
         let catalog = Arc::new(catalog);
         let mut core = Self {
+            storage: vec![],
             pipeline: pipeline::Pipeline::new(
                 catalog.clone(),
                 options.shards,
@@ -251,26 +268,34 @@ impl Core {
     pub fn latest(&self, h: u32) -> Option<Sample> {
         self.cache.read().get(&h)?.clone()
     }
-    pub fn stats(&self) -> HashMap<String, DeviceStats> {
-        self.devices
-            .iter()
-            .map(|(id, d)| {
-                let s = d.stats.lock();
-                (
-                    id.clone(),
-                    DeviceStats {
-                        operators: self.pipeline.stats(id),
-                        state: s.state,
-                        total: s.total.snapshot(),
-                        groups: s
-                            .groups
-                            .iter()
-                            .map(|(k, v)| (k.clone(), v.snapshot()))
-                            .collect(),
-                    },
-                )
-            })
-            .collect()
+    pub fn stats(&self) -> CoreStats {
+        CoreStats {
+            storage: self
+                .storage
+                .iter()
+                .map(|i| (i.config.id.clone(), i.stats()))
+                .collect(),
+            devices: self
+                .devices
+                .iter()
+                .map(|(id, d)| {
+                    let s = d.stats.lock();
+                    (
+                        id.clone(),
+                        DeviceStats {
+                            operators: self.pipeline.stats(id),
+                            state: s.state,
+                            total: s.total.snapshot(),
+                            groups: s
+                                .groups
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.snapshot()))
+                                .collect(),
+                        },
+                    )
+                })
+                .collect(),
+        }
     }
     #[cfg(debug_assertions)]
     #[doc(hidden)]
@@ -310,6 +335,12 @@ impl Core {
                 h.stop().await
             }
         }
+        self.events.storage().outputs.clear();
+        for instance in self.storage {
+            if let Err(e) = instance.stop().await {
+                tracing::error!(%e,"storage shutdown failed")
+            }
+        }
     }
     pub async fn apply(&mut self, doc: ConfigDocument, plan: ChangePlan) -> Result<(), Error> {
         if plan.requires_engine_restart {
@@ -325,6 +356,7 @@ impl Core {
         {
             return Err(Error::Period);
         }
+        self.configure_storage(&doc).await?;
         let mut keys = HashMap::new();
         for c in &doc.channels {
             let plugin = self
@@ -419,6 +451,7 @@ impl Core {
                 cache.entry(*h).or_default();
             }
         }
+        self.events.storage().configure(&doc, &handles);
         self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
         for c in doc.channels {

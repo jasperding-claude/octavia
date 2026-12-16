@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 
 [dev-dependencies]
+rusqlite={version="0.37",features=["bundled"]}
+prost.workspace=true
 octavia-core={path="../crates/octavia-core", features=["test-hooks"]}
 octavia-config={path="../crates/octavia-config"}
 octavia-sdk = { path = "../crates/octavia-sdk" }

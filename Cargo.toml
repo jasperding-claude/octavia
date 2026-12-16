@@ -9,6 +9,7 @@ members = [
     "crates/octavia-engine",
     "crates/octavia-cli",
     "drivers/simulator",
+    "storage/sqlite",
     "tests",
 ]
 exclude = ["poc", "processors"]
