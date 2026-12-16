@@ -30,6 +30,9 @@ pub struct SidecarMetrics {
     pub instance: String,
     pub pid: u32,
     pub rss_bytes: u64,
+    /// Windows private committed bytes. None on Linux and other platforms
+    /// where virtual memory is not a measure of private commitment.
+    pub private_bytes: Option<u64>,
     pub cpu_percent: f32,
     pub restarts: u64,
 }
@@ -290,7 +293,15 @@ impl Worker {
             let sample = tokio::task::spawn_blocking(move || {
                 let id = Pid::from_u32(pid);
                 system.refresh_processes(ProcessesToUpdate::Some(&[id]), true);
-                let values = system.process(id).map(|p| (p.memory(), p.cpu_usage()));
+                let values = system.process(id).map(|p| {
+                    // sysinfo 0.37 on Windows reads PROCESS_MEMORY_COUNTERS_EX
+                    // via GetProcessMemoryInfo and stores PrivateUsage here.
+                    #[cfg(windows)]
+                    let private_bytes = Some(p.virtual_memory());
+                    #[cfg(not(windows))]
+                    let private_bytes = None;
+                    (p.memory(), private_bytes, p.cpu_usage())
+                });
                 (system, values)
             })
             .await;
@@ -298,11 +309,12 @@ impl Worker {
                 return "metrics worker failed".into();
             };
             system = updated;
-            if let Some((rss_bytes, cpu_percent)) = values {
+            if let Some((rss_bytes, private_bytes, cpu_percent)) = values {
                 self.metrics.send_replace(Some(SidecarMetrics {
                     instance: self.instance.clone(),
                     pid,
                     rss_bytes,
+                    private_bytes,
                     cpu_percent,
                     restarts,
                 }));

@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
     run()
 }
 use std::path::Path;
-use sysinfo::{Components, Disks, Networks, ProcessesToUpdate, System};
+use sysinfo::{Components, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 const POINTS: &[&str] = &[
     "cpu.usage",
     "cpu.core.*.usage",
@@ -99,6 +99,48 @@ impl Limits {
         }
     }
 }
+#[cfg(windows)]
+fn process_count() -> Option<i64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    let mut info = PERFORMANCE_INFORMATION::default();
+    let size = std::mem::size_of_val(&info) as u32;
+    #[allow(unsafe_code)]
+    // SAFETY: info is a writable PERFORMANCE_INFORMATION of exactly size bytes.
+    let ok = unsafe { K32GetPerformanceInfo(&mut info, size) };
+    (ok != 0).then_some(i64::from(info.ProcessCount))
+}
+
+#[cfg(target_os = "linux")]
+fn process_count() -> Option<i64> {
+    // Only thread group leaders appear as numeric entries at the procfs root.
+    let mut count = 0;
+    for entry in std::fs::read_dir("/proc").ok()? {
+        if entry
+            .ok()?
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            count += 1;
+        }
+    }
+    Some(count)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn process_count() -> Option<i64> {
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing().without_tasks(),
+    );
+    Some(system.processes().len() as i64)
+}
+
 #[derive(Default)]
 struct Monitor {
     sys: System,
@@ -119,15 +161,21 @@ impl Monitor {
         let wants = |prefix: &str| points.iter().any(|p| p.address.starts_with(prefix));
         let mut values = HashMap::new();
         values.insert("host.source".into(), Value::Str(limits.source().into()));
-        values.insert("uptime".into(), Value::I64(System::uptime() as i64));
-        if wants("cpu.") {
+        if wants("uptime") {
+            values.insert("uptime".into(), Value::I64(System::uptime() as i64));
+        }
+        if wants("cpu.core.") || (wants("cpu.usage") && limits.cpu.is_none()) {
             self.sys.refresh_cpu_usage();
+        }
+        if wants("cpu.core.") {
             for (i, c) in self.sys.cpus().iter().enumerate() {
                 values.insert(
                     format!("cpu.core.{i}.usage"),
                     Value::F64(c.cpu_usage().into()),
                 );
             }
+        }
+        if wants("cpu.usage") {
             let cpu = match limits.cpu {
                 Some((q, u)) => u
                     .and_then(|n| self.rate("cpu.usage", n))
@@ -137,30 +185,35 @@ impl Monitor {
             if let Some(v) = cpu {
                 values.insert("cpu.usage".into(), Value::F64(v));
             }
-            #[cfg(unix)]
-            {
-                let l = System::load_average();
-                for (k, v) in [
-                    ("cpu.load1", l.one),
-                    ("cpu.load5", l.five),
-                    ("cpu.load15", l.fifteen),
-                ] {
-                    values.insert(k.into(), Value::F64(v));
-                }
+        }
+        #[cfg(unix)]
+        if wants("cpu.load") {
+            let l = System::load_average();
+            for (k, v) in [
+                ("cpu.load1", l.one),
+                ("cpu.load5", l.five),
+                ("cpu.load15", l.fifteen),
+            ] {
+                values.insert(k.into(), Value::F64(v));
             }
         }
-        if wants("process.") {
-            self.sys.refresh_processes_specifics(
-                ProcessesToUpdate::All,
-                true,
-                sysinfo::ProcessRefreshKind::nothing().without_tasks(),
-            );
-            values.insert(
-                "process.count".into(),
-                Value::I64(self.sys.processes().len() as i64),
-            );
+        if wants("process.count") {
+            if let Some(count) = process_count() {
+                values.insert("process.count".into(), Value::I64(count));
+            }
         }
-        self.sys.refresh_memory();
+        let ram = wants("mem.") && limits.mem.is_none();
+        let swap = wants("swap.");
+        if ram || swap {
+            let mut kind = MemoryRefreshKind::nothing();
+            if ram {
+                kind = kind.with_ram();
+            }
+            if swap {
+                kind = kind.with_swap();
+            }
+            self.sys.refresh_memory_specifics(kind);
+        }
         let mut capacity = |prefix: &str, total: u64, used: Option<u64>| {
             if total > 0 {
                 values.insert(format!("{prefix}.total"), Value::I64(total as i64));
@@ -180,7 +233,15 @@ impl Monitor {
         capacity("swap", self.sys.total_swap(), Some(self.sys.used_swap()));
         let mut counters = vec![];
         if wants("disk.") {
-            for d in &Disks::new_with_refreshed_list() {
+            let mut kind = DiskRefreshKind::nothing();
+            for p in points.iter().filter(|p| p.address.starts_with("disk.")) {
+                kind = if p.address.ends_with("_bps") {
+                    kind.with_io_usage()
+                } else {
+                    kind.with_storage()
+                };
+            }
+            for d in &Disks::new_with_refreshed_list_specifics(kind) {
                 let k = format!("disk.{}", d.mount_point().display());
                 capacity(
                     &k,
@@ -303,6 +364,16 @@ mod tests {
         .map(|v| v.try_into().unwrap())
         .collect()
     }
+    #[test]
+    fn ac_m8_15_count_skips_unrequested_metrics() {
+        let mut monitor = Monitor::default();
+        assert!(process_count().is_some_and(|count| count > 0));
+        collect(&mut monitor, Limits::default(), &["process.count"]);
+        assert!(monitor.sys.processes().is_empty());
+        assert!(monitor.sys.cpus().is_empty());
+        assert_eq!(monitor.sys.total_memory(), 0);
+    }
+
     #[test]
     fn ac_m8_12_cgroups() {
         for version in [1, 2] {

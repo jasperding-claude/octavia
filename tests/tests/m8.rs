@@ -125,6 +125,7 @@ async fn overhead(minutes: u64) {
     );
     let mut cpu = 0.;
     let mut rss = 0;
+    let mut private = None;
     let mut ticks = tokio::time::interval(Duration::from_secs(1));
     ticks.tick().await;
     for i in 0..minutes * 60 {
@@ -135,11 +136,18 @@ async fn overhead(minutes: u64) {
         let m = s.metrics().pop().unwrap();
         cpu += m.cpu_percent;
         rss = rss.max(m.rss_bytes);
+        private = private.max(m.private_bytes);
     }
     s.stop().await;
     cpu /= (minutes * 60) as f32;
-    eprintln!("M8-15 CPU {cpu}% peak RSS {rss} bytes");
-    assert!(cpu < 1. && rss < 20_000_000)
+    let measured = format!("M8-15 CPU {cpu}% peak RSS {rss} bytes peak private_bytes {private:?}");
+    eprintln!("{measured}");
+    #[cfg(windows)]
+    let memory = private.unwrap_or_else(|| panic!("Windows private_bytes unavailable: {measured}"));
+    #[cfg(not(windows))]
+    let memory = rss;
+    assert!(cpu < 1.0, "expected CPU < 1%: {measured}");
+    assert!(memory < 20_000_000, "expected memory < 20 MB: {measured}");
 }
 #[tokio::test]
 async fn ac_m8_15_short() {
