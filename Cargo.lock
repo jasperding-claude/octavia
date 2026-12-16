@@ -1552,6 +1552,7 @@ dependencies = [
  "octavia-sdk",
  "parking_lot",
  "rand",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

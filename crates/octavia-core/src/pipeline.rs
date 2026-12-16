@@ -16,7 +16,11 @@ use std::{
 /// A template reference can supply `overrides: [{use: scale, k: 2}]`.
 /// Each override replaces the first matching step, including all its params.
 type Templates = BTreeMap<String, Vec<Step>>;
-fn expand(steps: &[Step], templates: &Templates, stack: &mut Vec<String>) -> Result<Vec<Step>> {
+pub(super) fn expand(
+    steps: &[Step],
+    templates: &Templates,
+    stack: &mut Vec<String>,
+) -> Result<Vec<Step>> {
     let mut result = vec![];
     for step in steps {
         if let Some(name) = step.operator.strip_prefix("tpl/") {
@@ -72,7 +76,7 @@ struct Version {
 struct Inner {
     catalog: Arc<PluginCatalog>,
     limits: Limits,
-    events: mpsc::UnboundedSender<Event>,
+    events: Box<dyn EventPublisher>,
     shards: Vec<Mutex<Shard>>,
     order: Vec<Arc<tokio::sync::Mutex<()>>>,
     versions: RwLock<HashMap<String, Version>>,
@@ -85,13 +89,13 @@ impl Pipeline {
         catalog: Arc<PluginCatalog>,
         shards: usize,
         limits: Limits,
-        events: mpsc::UnboundedSender<Event>,
+        events: impl EventPublisher,
     ) -> Self {
         let n = shards.max(1);
         Self(Arc::new(Inner {
             catalog,
             limits,
-            events,
+            events: Box::new(events),
             shards: (0..n).map(|_| Mutex::default()).collect(),
             order: (0..n).map(|_| Arc::default()).collect(),
             versions: Default::default(),
@@ -385,7 +389,7 @@ impl Shard {
                                 health.disabled = true;
                             }
                             let payload = serde_json::json!({"disabled":health.disabled,"rollback":health.rollback});
-                            let _ = inner.events.send(Event {
+                            inner.events.publish(Event {
                                 id: Uuid::new_v4(),
                                 ts: SystemTime::UNIX_EPOCH
                                     .elapsed()

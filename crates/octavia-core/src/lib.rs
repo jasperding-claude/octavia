@@ -1,10 +1,15 @@
 //! One supervisor per resolved driver version across channels, one session per device.
 //! Set device params.mode to "subscribe" for push delivery per scan period.
 //! Pass validated documents and their corresponding config plans.
+mod alarm;
+mod events;
 pub mod pipeline;
 mod scan;
+pub use alarm::{AlarmError, AlarmState, AlarmView};
+pub use events::EventSubscription;
+use events::Events;
 use octavia_config::{Action, ChangePlan, ConfigDocument};
-use octavia_plugin_host::{PluginCatalog, SidecarSupervisor};
+use octavia_plugin_host::{EventPublisher, PluginCatalog, SidecarSupervisor};
 use octavia_sdk::{
     proto::{
         common::Empty,
@@ -193,7 +198,8 @@ pub struct Core {
     catalog: Arc<PluginCatalog>,
     path: PathBuf,
     options: Options,
-    events: mpsc::UnboundedSender<Event>,
+    events: Events,
+    alarms: alarm::Worker,
 }
 impl Core {
     pub async fn start(
@@ -203,14 +209,9 @@ impl Core {
         events: mpsc::Sender<Event>,
         options: Options,
     ) -> Result<Self, Error> {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            while let Some(e) = rx.recv().await {
-                if events.send(e).await.is_err() {
-                    break;
-                }
-            }
-        });
+        let stream = Events::new();
+        stream.forward(events);
+        let alarms = alarm::Worker::start(path.clone(), stream.clone());
         let bus = Bus::default();
         let feed = bus.subscribe(options.cache_capacity, Policy::DropOldest);
         let cache: Cache = Arc::default();
@@ -228,7 +229,7 @@ impl Core {
                 catalog.clone(),
                 options.shards,
                 options.limits,
-                tx.clone(),
+                stream.clone(),
             ),
             bus,
             cache,
@@ -238,7 +239,8 @@ impl Core {
             catalog,
             path,
             options,
-            events: tx,
+            events: stream,
+            alarms,
         };
         core.apply(doc, ChangePlan::default()).await?;
         Ok(core)
@@ -302,6 +304,7 @@ impl Core {
         for id in self.devices.keys().cloned().collect::<Vec<_>>() {
             self.stop_device(&id).await
         }
+        self.alarms.stop().await;
         for host in self.hosts.into_values() {
             if let Ok(h) = Arc::try_unwrap(host) {
                 h.stop().await
@@ -416,6 +419,7 @@ impl Core {
                 cache.entry(*h).or_default();
             }
         }
+        self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
         for c in doc.channels {
             let host = self.hosts[&keys[&c.id]].clone();
@@ -451,6 +455,7 @@ impl Core {
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();
                 let device = DeviceTask {
+                    alarms: self.alarms.clone(),
                     pipeline: self.pipeline.clone(),
                     cache: self.cache.clone(),
                     id: d.id.clone(),

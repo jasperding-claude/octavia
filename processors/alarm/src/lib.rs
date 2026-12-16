@@ -1,6 +1,5 @@
 include!("../../common.rs");
 #[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct Params {
     ll: Option<f64>,
     l: Option<f64>,
@@ -51,7 +50,7 @@ fn cases() {
     assert_eq!(sample(4.).flags, 4);
     assert!(Operator::configure(1, json!({"ll":5,"l":3}).to_string()).is_err());
     assert!(Operator::configure(1, json!({"hh":5,"deadband":-1}).to_string()).is_err());
-    set(json!({"h":0}));
+    set(json!({"h":0,"delay":"1s","severityH":"Major","message":"high"}));
     assert_eq!(sample(0.).flags, 4);
     assert_eq!(sample(-0.1).flags, 0);
 }

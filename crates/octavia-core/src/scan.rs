@@ -5,14 +5,14 @@ use tokio::{
 };
 use tonic::{transport::Channel, Status};
 type Client = DriverClient<Channel>;
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::UNIX_EPOCH
         .elapsed()
         .unwrap_or_default()
         .as_millis() as i64
 }
-fn event(id: &str, tx: &mpsc::UnboundedSender<Event>, kind: EventKind, payload: serde_json::Value) {
-    let _ = tx.send(Event {
+fn event(id: &str, tx: &Events, kind: EventKind, payload: serde_json::Value) {
+    tx.publish(Event {
         id: Uuid::new_v4(),
         ts: now(),
         kind,
@@ -21,12 +21,7 @@ fn event(id: &str, tx: &mpsc::UnboundedSender<Event>, kind: EventKind, payload: 
         payload,
     });
 }
-pub(super) fn transition(
-    id: &str,
-    stats: &Mutex<DeviceStats>,
-    tx: &mpsc::UnboundedSender<Event>,
-    state: State,
-) {
+pub(super) fn transition(id: &str, stats: &Mutex<DeviceStats>, tx: &Events, state: State) {
     let old = std::mem::replace(&mut stats.lock().state, state);
     if old != state {
         event(
@@ -61,12 +56,13 @@ impl Group {
 }
 pub(super) struct DeviceTask {
     pub pipeline: pipeline::Pipeline,
+    pub alarms: alarm::Worker,
     pub cache: Cache,
     pub id: String,
     pub host: Arc<SidecarSupervisor>,
     pub stats: Arc<Mutex<DeviceStats>>,
     pub bus: Bus,
-    pub events: mpsc::UnboundedSender<Event>,
+    pub events: Events,
     pub options: Options,
     pub params: String,
     pub subscribe: bool,
@@ -252,12 +248,13 @@ impl DeviceTask {
                             s.server_ts = ts;
                             samples.push(s)
                         }
-                        for s in self
+                        let processed = self
                             .pipeline
                             .process(&self.id, samples)
                             .await
-                            .map_err(|e| Status::internal(e.to_string()))?
-                        {
+                            .map_err(|e| Status::internal(e.to_string()))?;
+                        self.alarms.samples(&processed);
+                        for s in processed {
                             self.bus.publish(s)
                         }
                         Ok(n)

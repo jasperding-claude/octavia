@@ -241,3 +241,115 @@ mod tests {
         assert!(Period::try_from("5invalid".to_owned()).is_err())
     }
 }
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub enum AlarmSeverity {
+    Info,
+    Warning,
+    Minor,
+    Major,
+    Critical,
+}
+
+pub struct AlarmLevel {
+    pub level: &'static str,
+    pub bit: u32,
+    pub limit: f64,
+    pub delay: Duration,
+    pub severity: AlarmSeverity,
+    pub message: Option<String>,
+}
+impl Step {
+    /// Parse core settings separately from operator thresholds. Per-level keys
+    /// (e.g. delayHh, severityHh) override delay and the severity map.
+    pub fn alarm_levels(&self) -> Result<Vec<AlarmLevel>, serde_json::Error> {
+        let mut levels = vec![];
+        if !matches!(
+            self.operator.split('@').next(),
+            Some("alarm" | "octavia.processor.alarm")
+        ) {
+            return Ok(levels);
+        }
+        let read = |key: &str| self.params.get(key).cloned();
+        let delay = read("delay")
+            .map(serde_json::from_value::<Period>)
+            .transpose()?;
+        let message = read("message")
+            .map(serde_json::from_value::<String>)
+            .transpose()?;
+        let severities = read("severity")
+            .map(serde_json::from_value::<BTreeMap<String, AlarmSeverity>>)
+            .transpose()?
+            .unwrap_or_default();
+        if severities.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "LL" | "L" | "H" | "HH" | "ll" | "l" | "h" | "hh"
+            )
+        }) {
+            return Err(serde::de::Error::custom(
+                "expected severity keys LL, L, H or HH",
+            ));
+        }
+        for (i, suffix) in ["Ll", "L", "H", "Hh"].iter().enumerate() {
+            let level = ["LL", "L", "H", "HH"][i];
+            let delay = read(&format!("delay{suffix}"))
+                .map(serde_json::from_value::<Period>)
+                .transpose()?
+                .or(delay)
+                .map_or(Duration::ZERO, |p| p.0);
+            let severity = read(&format!("severity{suffix}"))
+                .map(serde_json::from_value)
+                .transpose()?
+                .or_else(|| {
+                    severities
+                        .get(level)
+                        .or_else(|| severities.get(&level.to_lowercase()))
+                        .copied()
+                })
+                .unwrap_or(if level.len() == 2 {
+                    AlarmSeverity::Major
+                } else {
+                    AlarmSeverity::Minor
+                });
+            if let Some(limit) = read(&level.to_lowercase()) {
+                levels.push(AlarmLevel {
+                    level,
+                    bit: 1 << i,
+                    limit: serde_json::from_value(limit)?,
+                    delay,
+                    severity,
+                    message: message.clone(),
+                })
+            }
+        }
+        Ok(levels)
+    }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn alarm_options() {
+    use serde_json::json;
+    let mut step: Step = serde_json::from_value(
+        json!({"use":"alarm","h":1,"hh":2,"delay":"1s","delayHh":"2s","severity":{"H":"Warning"}}),
+    )
+    .unwrap();
+    let levels = step.alarm_levels().unwrap();
+    assert_eq!(levels[0].delay, Duration::from_secs(1));
+    assert!(matches!(levels[0].severity, AlarmSeverity::Warning));
+    assert_eq!(levels[1].delay, Duration::from_secs(2));
+    for (key, value) in [
+        ("delay", json!(1)),
+        ("delayH", json!("bad")),
+        ("severityH", json!("loud")),
+        ("severity", json!(false)),
+        ("severity", json!({"X":"Major"})),
+        ("message", json!(3)),
+    ] {
+        step.params.insert(key.into(), value);
+        assert!(step.alarm_levels().is_err());
+        step.params.remove(key);
+    }
+}
