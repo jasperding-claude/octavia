@@ -78,7 +78,7 @@ Octavia 是一个以 Rust 为内核、插件化的轻量级工业边缘计算引
 | 客户端与服务端交互采用 MCP | MCP Streamable HTTP，工具 + 资源 + 通知 | 开源 | 7 |
 | 部署跨平台 | Rust 原生构建，Windows / Linux / x64 / ARM64 / Docker | 开源 | 10.1 |
 | 后端采集稳定可靠（原提 .NET） | Rust 内核 + C# 驱动宿主兼容原型 .NET 驱动 | 开源 | 3 |
-| 前端非 Web、快速流畅、一套代码覆盖手机和 iPad | Flutter 客户端（推荐），Avalonia 为备选 | 开源 | 8 |
+| 前端非 Web、快速流畅、一套代码覆盖手机和 iPad | Flutter 客户端（已确定） | 开源 | 8 |
 | 客户端、服务端支持鸿蒙（附加项） | 客户端：Flutter OpenHarmony 分支；服务端：Rust 内核与 Rust 驱动原生构建 | 附加 | 11 |
 
 ## 3. 总体架构
@@ -429,7 +429,7 @@ storage:
 
 ## 8. 客户端技术选型
 
-推荐 Flutter 作为客户端框架：它是候选里唯一同时满足「手机 / iPad 成熟、非 Web 自绘、桌面三平台、鸿蒙有可用路径」的方案。服务端内核改用 Rust 后，C# 系框架（Avalonia、MAUI、Uno）「与后端共享代码」的优势不再成立；Rust 自身的 UI 框架（Slint、Makepad、Dioxus）在移动端和鸿蒙上尚不成熟，或依赖 WebView。
+客户端框架已确定为 Flutter（2026-12-16）：它是候选里唯一同时满足「手机 / iPad 成熟、非 Web 自绘、桌面三平台、鸿蒙有可用路径」的方案。服务端内核改用 Rust 后，C# 系框架（Avalonia、MAUI、Uno）「与后端共享代码」的优势不再成立；Rust 自身的 UI 框架（Slint、Makepad、Dioxus）在移动端和鸿蒙上尚不成熟，或依赖 WebView。
 
 ### 8.1 对比
 
@@ -638,7 +638,8 @@ flowchart TB
 
 - 服务端语言方案：已选定「Rust 内核 + 多语言驱动」（2026-12-15），PoC 用于验证性能与 gRPC 接口。
 - 开源版管理服务端数量上限：已确定为最多 5 台（2026-12-16）。开源驱动清单是否合适仍待确认。
-- 默认时序库是否就用 SQLite，还是默认捆绑 TDengine（原型里用得最多）。
+- 默认时序库：已确定为 SQLite（2026-12-16），作为预装存储插件；TDengine 等其他时序库按需安装插件。
+- 客户端框架：已确定为 Flutter（2026-12-16）。
 
 ## 13. PoC 结果
 
