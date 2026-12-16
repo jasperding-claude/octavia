@@ -65,6 +65,8 @@ octavia/
 
 公共约定：
 
+- 测试与注释要求见验收文档第 1 节的 G-5 至 G-7：后端接口单元测试、数据库表注释与字段注释、前端自动化测试与 Playwright 测试。
+
 - 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
   - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
   - `mise.toml`：.NET SDK（C# 驱动宿主）与 Python（压测和工具脚本）。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 在这里加 Flutter。
@@ -311,6 +313,7 @@ OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项
 - 存储策略在引擎侧执行，sidecar 只管写：`all`、`on-change`（带死区）、`sample`（按周期抽样）、`alarm-only`。
 - 查询降采样：`Query` 带 `buckets` 参数时，按时间分桶返回每桶 min / max / avg / last，返回行数不超过桶数。
 - 事件表 `events`，按时间与类型索引。
+- 每张表和每个字段都写注释（验收条件 G-6）：注释写在 `CREATE TABLE` 语句内的 `--` 行里，SQLite 会原样保存在 `sqlite_schema` 中，可以从库里查到。
 
 ### 8.2 MQTT Sink sidecar
 
