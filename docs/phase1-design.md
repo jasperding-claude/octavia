@@ -129,6 +129,12 @@ pub struct Event {
 | `sinks[]` | 输出实例：插件、参数、话题模板 |
 | `engine` | MCP 监听地址、TLS、写前缓冲容量、日志级别 |
 
+点位的 `storage` 与 `priority`：
+
+- `storage`：`{ mode, deadband, period }`，默认 `mode: all`。`on-change` 用 `deadband`（绝对值，默认 0 表示任何变化都存），`sample` 必须给 `period`，且不小于该点位的扫描周期。四种策略的含义见 8.1。
+- `priority`：`low`、`normal`、`high`，默认 `normal`。写前缓冲写满时先丢 `low` 的点位（5.4）。
+- `engine.buffer`：`capacityBytes`（默认 1 GiB）、`segmentBytes`（默认 64 MiB）、`spillAfter`（默认 2 秒）。
+
 大点表用 `points` 的 `generate` 简写批量生成（沿用 PoC 的做法），展开后与逐条写的点位等价。
 
 ### 4.2 校验
