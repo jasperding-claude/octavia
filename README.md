@@ -3,4 +3,4 @@
 
 ## 自动合并
 
-给目标分支为 `main` 的 PR 打上 `auto-merge` 标签，`.github/workflows/auto-merge.yml` 会在每天北京时间 22:17 自动合并它（非草稿、无冲突时）。也可以在 Actions 页面手动运行该 workflow。
+给目标分支为 `main` 的 PR 打上 `auto-merge` 标签，`.github/workflows/auto-merge.yml` 会每小时整点自动合并它（非草稿、无冲突时）。也可以在 Actions 页面手动运行该 workflow。
