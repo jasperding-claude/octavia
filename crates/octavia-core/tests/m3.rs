@@ -318,7 +318,10 @@ async fn ac_m3_05_isolation() {
     let (c, _rx, _tmp) = start(doc(devices)).await;
     poll(|| c.stats().values().filter(|s| s.total.reads >= 12).count() == 9).await;
     let stats = c.stats();
-    assert_eq!(stats["broken"].state, State::Backoff);
+    let broken = &stats["broken"];
+    assert!(matches!(broken.state, State::Backoff | State::Connecting));
+    assert!(broken.total.last_error.is_some());
+    assert_eq!(broken.total.reads, 0);
     for i in 0..9 {
         let s = &stats[&format!("d{i}")].total;
         assert_eq!(s.samples, (s.reads + s.skipped) * 2)
