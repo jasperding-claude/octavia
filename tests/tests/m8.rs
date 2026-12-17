@@ -782,3 +782,230 @@ async fn ac_m8_14() {
         assert!(health["engine"][k].is_number(), "{health}")
     }
 }
+
+#[path = "../../drivers/opcua/src/fixture.rs"]
+mod ua_fixture;
+
+fn ua_batch() -> ReadBatchRequest {
+    let mut r = batch("ua", vec![point("nsu=urn:octavia:test;i=1", "int16")]);
+    r.period_ms = 100;
+    r
+}
+async fn ua_next(stream: &mut tonic::Streaming<SampleBatch>) -> Sample {
+    let b = timeout(Duration::from_secs(5), stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    Sample::try_from(b.samples.into_iter().next().unwrap()).unwrap()
+}
+async fn ua_write(c: &mut Client, x: f64) -> Result<(), tonic::Status> {
+    c.write(WriteRequest {
+        device_id: "ua".into(),
+        point: Some(point("ns=2;i=1", "int16")),
+        value: Some(Value::F64(x).into()),
+    })
+    .await
+    .map(|_| ())
+}
+async fn ua_roundtrip(c: &mut Client) {
+    let mut stream = c.subscribe(ua_batch()).await.unwrap().into_inner();
+    let first = ua_next(&mut stream).await;
+    assert!(first.quality.is_good() && first.source_ts > 0);
+    ua_write(c, 123.).await.unwrap();
+    assert_eq!(read(c, ua_batch()).await[0].value, Value::I64(123));
+    let changed = ua_next(&mut stream).await;
+    assert_eq!(changed.value, Value::I64(123));
+    assert!(changed.quality.is_good());
+}
+async fn ua_case(secure: bool) {
+    let (tmp, s, mut c) = start("opcua").await;
+    let server = ua_fixture::Server::start(&tmp.path().join("server"), 0, 42, 16).await;
+    let pki = tmp.path().join("client");
+    let mut j = json!({"endpoint":server.url(),"pkiDir":pki,"mode":"subscribe","securityPolicy":"None","securityMode":"None","auth":"anonymous"});
+    if secure {
+        j["securityPolicy"] = json!("Basic256Sha256");
+        j["securityMode"] = json!("SignAndEncrypt");
+        j["auth"] = json!({"username":"sample1","password":"sample1pwd"});
+        let request = |params: &Json| ConnectRequest {
+            device_id: "ua".into(),
+            params_json: params.to_string(),
+        };
+        let e = c.open_session(request(&j)).await.unwrap_err();
+        assert!(e.message().contains("rejected"), "{e:?}");
+        let cert = fs::read_dir(pki.join("rejected"))
+            .await
+            .unwrap()
+            .next_entry()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fs::read(cert.path()).await.unwrap(),
+            fs::read(tmp.path().join("server/own/cert.der"))
+                .await
+                .unwrap()
+        );
+        fs::create_dir_all(pki.join("trusted")).await.unwrap();
+        fs::rename(cert.path(), pki.join("trusted").join(cert.file_name()))
+            .await
+            .unwrap();
+        let mut wrong = j.clone();
+        wrong["auth"]["password"] = json!("wrong");
+        assert_eq!(
+            c.open_session(request(&wrong)).await.unwrap_err().code(),
+            tonic::Code::Unauthenticated
+        );
+    }
+    open(&mut c, "ua", j).await;
+    let values = read(
+        &mut c,
+        batch(
+            "ua",
+            (1..=15)
+                .chain([999])
+                .map(|i| point(&format!("ns=2;i={i}"), ""))
+                .collect(),
+        ),
+    )
+    .await;
+    let expected = [
+        Value::I64(42),
+        Value::Bool(true),
+        Value::I64(-1),
+        Value::I64(2),
+        Value::I64(3),
+        Value::I64(-4),
+        Value::I64(5),
+        Value::I64(-6),
+        Value::I64(7),
+        Value::F64(1.5),
+        Value::F64(2.5),
+        Value::Str("hello".into()),
+        Value::Str("text".into()),
+        Value::I64(1577836800000),
+    ];
+    for (s, v) in values.iter().zip(expected) {
+        assert_eq!(s.value, v);
+        assert!(s.quality.is_good())
+    }
+    assert_eq!(values[14].quality, Quality::bad(Quality::INVALID_VALUE));
+    assert_eq!(values[15].quality, Quality::bad(Quality::CONFIG_ERROR));
+    assert_eq!(
+        ua_write(&mut c, 32768.).await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    let mut changing = ua_batch();
+    changing.points[0] = point("ns=2;i=16", "uint32");
+    changing.period_ms = 200;
+    let mut changes = c.subscribe(changing).await.unwrap().into_inner();
+    let old = ua_next(&mut changes).await;
+    let new = ua_next(&mut changes).await;
+    assert_ne!(old.value, new.value);
+    assert!(old.source_ts < new.source_ts);
+    ua_roundtrip(&mut c).await;
+    drop(changes);
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+    s.stop().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_05_opcua_none() {
+    ua_case(false).await
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_05_opcua_secure_reject_trust_login() {
+    ua_case(true).await
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_06_opcua_restart() {
+    let (tmp, s, mut c) = start("opcua").await;
+    let dir = tmp.path().join("server");
+    let server = ua_fixture::Server::start(&dir, 0, 42, 15).await;
+    let port = server.port;
+    open(
+        &mut c,
+        "ua",
+        json!({"endpoint":server.url(),"mode":"subscribe","pkiDir":tmp.path().join("client"),"securityPolicy":"Basic256Sha256","securityMode":"SignAndEncrypt","trustServer":true}),
+    )
+    .await;
+    let mut stream = c.subscribe(ua_batch()).await.unwrap().into_inner();
+    assert_eq!(ua_next(&mut stream).await.value, Value::I64(42));
+    let start = std::time::Instant::now();
+    let server = timeout(Duration::from_secs(10), async {
+        server.stop().await;
+        assert_eq!(
+            ua_next(&mut stream).await.quality,
+            Quality::bad(Quality::COMM_FAILURE)
+        );
+        let server = ua_fixture::Server::start(&dir, port, 77, 15).await;
+        loop {
+            let sample = ua_next(&mut stream).await;
+            if sample.quality.is_good() {
+                assert_eq!(sample.value, Value::I64(77));
+                break;
+            }
+        }
+        server
+    })
+    .await
+    .unwrap();
+    eprintln!("OPC UA recovery {:?}", start.elapsed());
+    ua_write(&mut c, 55.).await.unwrap();
+    assert_eq!(ua_next(&mut stream).await.value, Value::I64(55));
+    drop(stream);
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+    s.stop().await;
+}
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ac_m8_05_opcua_open62541() {
+    let Some(exe) = std::env::var_os("OCTAVIA_TEST_OPEN62541") else {
+        eprintln!("skip open62541 interop without the Linux fixture");
+        return;
+    };
+    let addr = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let url = format!("opc.tcp://{addr}/");
+    let mut server = Command::new(exe)
+        .arg(&url)
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while tokio::net::TcpStream::connect(addr).await.is_err() {
+            assert!(server.try_wait().unwrap().is_none());
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (tmp, s, mut c) = start("opcua").await;
+    open(
+        &mut c,
+        "ua",
+        json!({"endpoint":url,"mode":"subscribe","pkiDir":tmp.path().join("client")}),
+    )
+    .await;
+    ua_write(&mut c, 42.).await.unwrap();
+    ua_roundtrip(&mut c).await;
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    s.stop().await;
+}

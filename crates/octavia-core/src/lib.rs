@@ -489,6 +489,11 @@ impl Core {
                 let mut params = c.params.clone();
                 params.extend(d.extra);
                 params.extend(d.params);
+                if c.driver.id == "octavia.driver.opcua" {
+                    params
+                        .entry("pkiDir".to_owned())
+                        .or_insert_with(|| serde_json::json!(self.path.join("pki/opcua")));
+                }
                 params.insert("write".into(), serde_json::json!(d.write));
                 let subscribe = params.get("mode").is_some_and(|v| v == "subscribe");
                 let (groups, rx) = watch::channel(groups);

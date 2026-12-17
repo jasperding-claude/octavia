@@ -38,6 +38,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: ac_m0_01_build_processors (all processor components, including test fixtures)
         run: cargo build --workspace --release --target wasm32-wasip2 --manifest-path processors/Cargo.toml
+      - name: Build open62541 interoperability fixture
+        if: runner.os == 'Linux'
+        run: |
+          bash drivers/opcua/eval/build.sh
+          echo "OCTAVIA_TEST_OPEN62541=$PWD/target/opcua-eval/server" >> "$GITHUB_ENV"
       - name: Workspace tests including SQLite storage and cross-process recovery
         run: cargo test --workspace
       - name: Report disk usage after workspace tests
