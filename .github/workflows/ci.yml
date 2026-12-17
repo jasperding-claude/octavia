@@ -27,6 +27,13 @@ jobs:
           df -h
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           df -h
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build dotnet/dotnet.slnx -warnaserror
+      - run: dotnet test dotnet/dotnet.slnx --no-build
+      - name: Publish framework-dependent C# sidecar
+        run: dotnet publish dotnet/DriverHost -c Release -r ${{ runner.os == 'Windows' && 'win-x64' || 'linux-x64' }} --self-contained false -p:PublishReadyToRun=true -o "${{ runner.temp }}/dotnet-host"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -44,6 +51,8 @@ jobs:
           bash drivers/opcua/eval/build.sh
           echo "OCTAVIA_TEST_OPEN62541=$PWD/target/opcua-eval/server" >> "$GITHUB_ENV"
       - name: Workspace tests including SQLite storage and cross-process recovery
+        env:
+          OCTAVIA_DOTNET_HOST_DIR: ${{ runner.temp }}/dotnet-host
         run: cargo test --workspace
       - name: Report disk usage after workspace tests
         if: always() && runner.os == 'Linux'

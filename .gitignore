@@ -1,2 +1,5 @@
 /target/
 /processors/target/
+
+/dotnet/*/bin/
+/dotnet/*/obj/

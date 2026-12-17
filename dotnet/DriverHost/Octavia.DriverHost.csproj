@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="268435456" />
+    <Protobuf Include="../../proto/common.proto" ProtoRoot="../../proto" GrpcServices="None" />
+    <Protobuf Include="../../proto/driver.proto" ProtoRoot="../../proto" GrpcServices="Server" />
+    <PackageReference Include="Grpc.AspNetCore" Version="2.71.0" />
+    <Content Update="plugin/plugin.json" TargetPath="plugin.json" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

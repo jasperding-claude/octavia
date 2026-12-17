@@ -360,30 +360,67 @@ impl Core {
         {
             return Err(Error::Period);
         }
-        self.configure_storage(&doc).await?;
+        // A resolved plugin version shares one process across all devices.
+        let mut drivers = HashMap::new();
         let mut keys = HashMap::new();
-        for c in &doc.channels {
+        for c in doc.channels.iter().filter(|c| !c.devices.is_empty()) {
             let plugin = self
                 .catalog
                 .resolve_ref(&c.driver)
                 .ok_or_else(|| Error::Driver(c.driver.id.clone()))?;
             let key = format!("{}@{}", plugin.manifest.id, plugin.manifest.version);
-            if !self.hosts.contains_key(&key) {
-                let host = SidecarSupervisor::start(
-                    plugin.clone(),
-                    Uuid::new_v4().simple().to_string(),
-                    &self.path,
-                    Default::default(),
-                    self.events.clone(),
-                )
-                .await?;
-                self.hosts.insert(key.clone(), Arc::new(host));
+            keys.insert(c.id.clone(), key.clone());
+            let (_, heap) = drivers.entry(key).or_insert_with(|| (plugin.clone(), None));
+            if c.driver.id != "octavia.driver.dotnet" {
+                continue;
             }
-            keys.insert(c.id.clone(), key);
+            for d in &c.devices {
+                if let Some(value) = d
+                    .params
+                    .get("heapLimitMb")
+                    .or_else(|| c.params.get("heapLimitMb"))
+                {
+                    let bytes = value
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                        .and_then(|n| n.checked_mul(1 << 20))
+                        .ok_or_else(|| anyhow::anyhow!("invalid heapLimitMb for {}", d.id))?;
+                    if heap.replace(bytes).is_some_and(|old| old != bytes) {
+                        return Err(
+                            anyhow::anyhow!("conflicting heapLimitMb for shared driver").into()
+                        );
+                    }
+                }
+            }
+        }
+        self.configure_storage(&doc).await?;
+        let mut channels = HashSet::new();
+        for (key, (plugin, heap)) in drivers {
+            if let Some(host) = self.hosts.get(&key) {
+                if host.dotnet_heap_bytes() == heap {
+                    continue;
+                }
+                channels.extend(
+                    keys.iter()
+                        .filter(|(_, k)| **k == key)
+                        .map(|(id, _)| id.clone()),
+                );
+            }
+            let host = SidecarSupervisor::start(
+                plugin,
+                Uuid::new_v4().simple().to_string(),
+                &self.path,
+                octavia_plugin_host::SupervisorConfig {
+                    dotnet_heap_bytes: heap,
+                    ..Default::default()
+                },
+                self.events.clone(),
+            )
+            .await?;
+            self.hosts.insert(key, Arc::new(host));
         }
         let mut reconnect = HashSet::new();
         let mut rebuild = HashSet::new();
-        let mut channels = HashSet::new();
         for a in plan.actions {
             match a {
                 Action::RestartChannel { channel } => {
@@ -459,6 +496,9 @@ impl Core {
         self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
         for c in doc.channels {
+            if c.devices.is_empty() {
+                continue;
+            }
             let host = self.hosts[&keys[&c.id]].clone();
             for d in c.devices {
                 if self.devices.contains_key(&d.id) && !rebuild.contains(&d.id) {
