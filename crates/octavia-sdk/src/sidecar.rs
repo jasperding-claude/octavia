@@ -106,6 +106,20 @@ pub async fn serve_storage(
     .await
 }
 
+pub async fn serve_sink(
+    sink: impl crate::proto::sink::sink_server::Sink,
+    path: impl AsRef<Path>,
+) -> anyhow::Result<()> {
+    serve(
+        Server::builder().add_service(
+            crate::proto::sink::sink_server::SinkServer::new(sink)
+                .max_decoding_message_size(64 << 20),
+        ),
+        path.as_ref(),
+    )
+    .await
+}
+
 async fn serve(router: tonic::transport::server::Router, path: &Path) -> anyhow::Result<()> {
     let connections = incoming(path).await?;
     #[cfg(unix)]

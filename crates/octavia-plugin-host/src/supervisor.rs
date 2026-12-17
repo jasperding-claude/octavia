@@ -290,6 +290,10 @@ async fn handshake(plugin: &InstalledPlugin, path: &Path) -> Result<Channel, Han
                 .await?
                 .into_inner()
         }
+        Kind::Sink => octavia_sdk::proto::sink::sink_client::SinkClient::new(channel.clone())
+            .describe(Empty {})
+            .await?
+            .into_inner(),
         _ => return Err(HandshakeError::Unsupported),
     };
     let m = &plugin.manifest;

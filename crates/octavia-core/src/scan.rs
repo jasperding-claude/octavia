@@ -186,14 +186,18 @@ impl DeviceTask {
                                         "int" | "i64" => Value::I64(0),
                                         _ => Value::F64(0.),
                                     });
-                                self.bus.publish(Sample {
+                                let failed = Sample {
                                     flags: 0,
                                     point: p.handle,
                                     source_ts: ts,
                                     server_ts: ts,
                                     value,
                                     quality: Quality::bad(Quality::COMM_FAILURE),
-                                })
+                                };
+                                self.events
+                                    .sinks()
+                                    .samples(&self.id, std::slice::from_ref(&failed));
+                                self.bus.publish(failed)
                             }
                             if self.subscribe {
                                 self.state(State::Backoff);
@@ -264,6 +268,7 @@ impl DeviceTask {
                             .await
                             .map_err(|e| Status::internal(e.to_string()))?;
                         self.alarms.process(&self.events, &processed).await;
+                        self.events.sinks().samples(&self.id, &processed);
                         for s in processed {
                             self.bus.publish(s)
                         }

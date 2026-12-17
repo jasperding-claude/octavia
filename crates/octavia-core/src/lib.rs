@@ -5,13 +5,16 @@ mod alarm;
 mod events;
 pub mod pipeline;
 mod scan;
+mod sink;
 mod storage;
+pub use sink::SinkStats;
 mod storage_policy;
 mod wal;
 pub use wal::StorageStats;
 #[derive(Default, serde::Serialize)]
 pub struct CoreStats {
     pub devices: HashMap<String, DeviceStats>,
+    pub sinks: HashMap<String, SinkStats>,
     pub storage: HashMap<String, StorageStats>,
 }
 impl std::ops::Deref for CoreStats {
@@ -205,6 +208,7 @@ impl Drop for Running {
     }
 }
 pub struct Core {
+    sinks: Vec<sink::Instance>,
     storage: Vec<storage::Instance>,
     pub pipeline: pipeline::Pipeline,
     pub bus: Bus,
@@ -242,6 +246,7 @@ impl Core {
         });
         let catalog = Arc::new(catalog);
         let mut core = Self {
+            sinks: vec![],
             storage: vec![],
             pipeline: pipeline::Pipeline::new(
                 catalog.clone(),
@@ -271,6 +276,11 @@ impl Core {
     }
     pub fn stats(&self) -> CoreStats {
         CoreStats {
+            sinks: self
+                .sinks
+                .iter()
+                .map(|i| (i.id.clone(), i.stats()))
+                .collect(),
             storage: self
                 .storage
                 .iter()
@@ -338,6 +348,10 @@ impl Core {
             if let Ok(h) = Arc::try_unwrap(host) {
                 h.stop().await
             }
+        }
+        self.events.sinks().outputs.clear();
+        for i in self.sinks {
+            i.stop().await
         }
         self.events.storage().outputs.clear();
         for instance in self.storage {
@@ -492,6 +506,7 @@ impl Core {
                 cache.entry(*h).or_default();
             }
         }
+        self.configure_sinks(&doc, &handles).await?;
         self.events.storage().configure(&doc, &handles);
         self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
@@ -583,6 +598,7 @@ impl Core {
                     .iter()
                     .map(|s| (s.config.id.as_str(), s.host.as_ref())),
             )
+            .chain(self.sinks.iter().map(|s| (s.id.as_str(), s.host.as_ref())))
     }
     pub fn catalog(&self) -> Arc<PluginCatalog> {
         self.catalog.clone()

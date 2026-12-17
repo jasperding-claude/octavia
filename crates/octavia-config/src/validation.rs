@@ -316,6 +316,18 @@ pub fn validate(doc: &ConfigDocument, catalog: &dyn PluginCatalog) -> Result<(),
     let mut sinks = HashSet::new();
     for (i, s) in doc.sinks.iter().enumerate() {
         let path = format!("/sinks/{i}");
+        if !s.valid_id() {
+            v.errors.push(error(&path, "invalid sink id"))
+        }
+        if s.plugin.id == "octavia.sink.mqtt" {
+            if let Err(e) =
+                serde_json::from_value::<crate::mqtt::Params>(serde_json::json!(s.params))
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| p.endpoint().map(|_| ()))
+            {
+                v.errors.push(error(&path, &e))
+            }
+        }
         v.unique(&mut sinks, &s.id, &path);
         v.plugin(&s.plugin, &s.params, &path, "plugin")
     }

@@ -1,0 +1,22 @@
+[package]
+name = "octavia-sink-mqtt"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+octavia-sdk = {path="../../crates/octavia-sdk"}
+serde_json.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+rumqttc={version="0.25",default-features=false,features=["use-rustls-no-provider"]}
+rustls={version="0.23",default-features=false,features=["aws_lc_rs"]}
+octavia-config={path="../../crates/octavia-config"}
+crc32fast="1"
+[dev-dependencies]
+tempfile="3"
