@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/DriverHost/">
+    <Project Path="DriverHost/Octavia.DriverHost.csproj" />
+  </Folder>
+  <Project Path="DriverHost.Tests/DriverHost.Tests.csproj" />
+</Solution>

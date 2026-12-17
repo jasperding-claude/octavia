@@ -426,11 +426,16 @@ impl Default for Buffer {
         }
     }
 }
+fn valid_directory_id(id: &str) -> bool {
+    !id.is_empty() && !id.contains(['/', '\\', ':', '\0']) && !id.ends_with(['.', ' '])
+}
 impl Storage {
     pub fn valid_id(&self) -> bool {
-        !self.id.is_empty()
-            && !matches!(self.id.as_str(), "." | "..")
-            && !self.id.contains(['/', '\\', ':', '\0'])
-            && !self.id.ends_with(['.', ' '])
+        valid_directory_id(&self.id)
+    }
+}
+impl Sink {
+    pub fn valid_id(&self) -> bool {
+        valid_directory_id(&self.id)
     }
 }

@@ -5,13 +5,16 @@ mod alarm;
 mod events;
 pub mod pipeline;
 mod scan;
+mod sink;
 mod storage;
+pub use sink::SinkStats;
 mod storage_policy;
 mod wal;
 pub use wal::StorageStats;
 #[derive(Default, serde::Serialize)]
 pub struct CoreStats {
     pub devices: HashMap<String, DeviceStats>,
+    pub sinks: HashMap<String, SinkStats>,
     pub storage: HashMap<String, StorageStats>,
 }
 impl std::ops::Deref for CoreStats {
@@ -205,6 +208,7 @@ impl Drop for Running {
     }
 }
 pub struct Core {
+    sinks: Vec<sink::Instance>,
     storage: Vec<storage::Instance>,
     pub pipeline: pipeline::Pipeline,
     pub bus: Bus,
@@ -242,6 +246,7 @@ impl Core {
         });
         let catalog = Arc::new(catalog);
         let mut core = Self {
+            sinks: vec![],
             storage: vec![],
             pipeline: pipeline::Pipeline::new(
                 catalog.clone(),
@@ -271,6 +276,11 @@ impl Core {
     }
     pub fn stats(&self) -> CoreStats {
         CoreStats {
+            sinks: self
+                .sinks
+                .iter()
+                .map(|i| (i.id.clone(), i.stats()))
+                .collect(),
             storage: self
                 .storage
                 .iter()
@@ -339,6 +349,10 @@ impl Core {
                 h.stop().await
             }
         }
+        self.events.sinks().outputs.clear();
+        for i in self.sinks {
+            i.stop().await
+        }
         self.events.storage().outputs.clear();
         for instance in self.storage {
             if let Err(e) = instance.stop().await {
@@ -360,30 +374,67 @@ impl Core {
         {
             return Err(Error::Period);
         }
-        self.configure_storage(&doc).await?;
+        // A resolved plugin version shares one process across all devices.
+        let mut drivers = HashMap::new();
         let mut keys = HashMap::new();
-        for c in &doc.channels {
+        for c in doc.channels.iter().filter(|c| !c.devices.is_empty()) {
             let plugin = self
                 .catalog
                 .resolve_ref(&c.driver)
                 .ok_or_else(|| Error::Driver(c.driver.id.clone()))?;
             let key = format!("{}@{}", plugin.manifest.id, plugin.manifest.version);
-            if !self.hosts.contains_key(&key) {
-                let host = SidecarSupervisor::start(
-                    plugin.clone(),
-                    Uuid::new_v4().simple().to_string(),
-                    &self.path,
-                    Default::default(),
-                    self.events.clone(),
-                )
-                .await?;
-                self.hosts.insert(key.clone(), Arc::new(host));
+            keys.insert(c.id.clone(), key.clone());
+            let (_, heap) = drivers.entry(key).or_insert_with(|| (plugin.clone(), None));
+            if c.driver.id != "octavia.driver.dotnet" {
+                continue;
             }
-            keys.insert(c.id.clone(), key);
+            for d in &c.devices {
+                if let Some(value) = d
+                    .params
+                    .get("heapLimitMb")
+                    .or_else(|| c.params.get("heapLimitMb"))
+                {
+                    let bytes = value
+                        .as_u64()
+                        .filter(|n| *n > 0)
+                        .and_then(|n| n.checked_mul(1 << 20))
+                        .ok_or_else(|| anyhow::anyhow!("invalid heapLimitMb for {}", d.id))?;
+                    if heap.replace(bytes).is_some_and(|old| old != bytes) {
+                        return Err(
+                            anyhow::anyhow!("conflicting heapLimitMb for shared driver").into()
+                        );
+                    }
+                }
+            }
+        }
+        self.configure_storage(&doc).await?;
+        let mut channels = HashSet::new();
+        for (key, (plugin, heap)) in drivers {
+            if let Some(host) = self.hosts.get(&key) {
+                if host.dotnet_heap_bytes() == heap {
+                    continue;
+                }
+                channels.extend(
+                    keys.iter()
+                        .filter(|(_, k)| **k == key)
+                        .map(|(id, _)| id.clone()),
+                );
+            }
+            let host = SidecarSupervisor::start(
+                plugin,
+                Uuid::new_v4().simple().to_string(),
+                &self.path,
+                octavia_plugin_host::SupervisorConfig {
+                    dotnet_heap_bytes: heap,
+                    ..Default::default()
+                },
+                self.events.clone(),
+            )
+            .await?;
+            self.hosts.insert(key, Arc::new(host));
         }
         let mut reconnect = HashSet::new();
         let mut rebuild = HashSet::new();
-        let mut channels = HashSet::new();
         for a in plan.actions {
             match a {
                 Action::RestartChannel { channel } => {
@@ -455,10 +506,14 @@ impl Core {
                 cache.entry(*h).or_default();
             }
         }
+        self.configure_sinks(&doc, &handles).await?;
         self.events.storage().configure(&doc, &handles);
         self.alarms.configure(&doc, &handles).await?;
         self.handles = handles;
         for c in doc.channels {
+            if c.devices.is_empty() {
+                continue;
+            }
             let host = self.hosts[&keys[&c.id]].clone();
             for d in c.devices {
                 if self.devices.contains_key(&d.id) && !rebuild.contains(&d.id) {
@@ -489,6 +544,11 @@ impl Core {
                 let mut params = c.params.clone();
                 params.extend(d.extra);
                 params.extend(d.params);
+                if c.driver.id == "octavia.driver.opcua" {
+                    params
+                        .entry("pkiDir".to_owned())
+                        .or_insert_with(|| serde_json::json!(self.path.join("pki/opcua")));
+                }
                 params.insert("write".into(), serde_json::json!(d.write));
                 let subscribe = params.get("mode").is_some_and(|v| v == "subscribe");
                 let (groups, rx) = watch::channel(groups);
@@ -538,6 +598,7 @@ impl Core {
                     .iter()
                     .map(|s| (s.config.id.as_str(), s.host.as_ref())),
             )
+            .chain(self.sinks.iter().map(|s| (s.id.as_str(), s.host.as_ref())))
     }
     pub fn catalog(&self) -> Arc<PluginCatalog> {
         self.catalog.clone()

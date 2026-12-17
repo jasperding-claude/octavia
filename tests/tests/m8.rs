@@ -782,3 +782,469 @@ async fn ac_m8_14() {
         assert!(health["engine"][k].is_number(), "{health}")
     }
 }
+
+#[path = "../../drivers/opcua/src/fixture.rs"]
+mod ua_fixture;
+
+fn ua_batch() -> ReadBatchRequest {
+    let mut r = batch("ua", vec![point("nsu=urn:octavia:test;i=1", "int16")]);
+    r.period_ms = 100;
+    r
+}
+async fn ua_next(stream: &mut tonic::Streaming<SampleBatch>) -> Sample {
+    let b = timeout(Duration::from_secs(5), stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    Sample::try_from(b.samples.into_iter().next().unwrap()).unwrap()
+}
+async fn ua_write(c: &mut Client, x: f64) -> Result<(), tonic::Status> {
+    c.write(WriteRequest {
+        device_id: "ua".into(),
+        point: Some(point("ns=2;i=1", "int16")),
+        value: Some(Value::F64(x).into()),
+    })
+    .await
+    .map(|_| ())
+}
+async fn ua_roundtrip(c: &mut Client) {
+    let mut stream = c.subscribe(ua_batch()).await.unwrap().into_inner();
+    let first = ua_next(&mut stream).await;
+    assert!(first.quality.is_good() && first.source_ts > 0);
+    ua_write(c, 123.).await.unwrap();
+    assert_eq!(read(c, ua_batch()).await[0].value, Value::I64(123));
+    let changed = ua_next(&mut stream).await;
+    assert_eq!(changed.value, Value::I64(123));
+    assert!(changed.quality.is_good());
+}
+async fn ua_case(secure: bool) {
+    let (tmp, s, mut c) = start("opcua").await;
+    let server = ua_fixture::Server::start(&tmp.path().join("server"), 0, 42, 16).await;
+    let pki = tmp.path().join("client");
+    let mut j = json!({"endpoint":server.url(),"pkiDir":pki,"mode":"subscribe","securityPolicy":"None","securityMode":"None","auth":"anonymous"});
+    if secure {
+        j["securityPolicy"] = json!("Basic256Sha256");
+        j["securityMode"] = json!("SignAndEncrypt");
+        j["auth"] = json!({"username":"sample1","password":"sample1pwd"});
+        let request = |params: &Json| ConnectRequest {
+            device_id: "ua".into(),
+            params_json: params.to_string(),
+        };
+        let e = c.open_session(request(&j)).await.unwrap_err();
+        assert!(e.message().contains("rejected"), "{e:?}");
+        let cert = fs::read_dir(pki.join("rejected"))
+            .await
+            .unwrap()
+            .next_entry()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fs::read(cert.path()).await.unwrap(),
+            fs::read(tmp.path().join("server/own/cert.der"))
+                .await
+                .unwrap()
+        );
+        fs::create_dir_all(pki.join("trusted")).await.unwrap();
+        fs::rename(cert.path(), pki.join("trusted").join(cert.file_name()))
+            .await
+            .unwrap();
+        let mut wrong = j.clone();
+        wrong["auth"]["password"] = json!("wrong");
+        assert_eq!(
+            c.open_session(request(&wrong)).await.unwrap_err().code(),
+            tonic::Code::Unauthenticated
+        );
+    }
+    open(&mut c, "ua", j).await;
+    let values = read(
+        &mut c,
+        batch(
+            "ua",
+            (1..=15)
+                .chain([999])
+                .map(|i| point(&format!("ns=2;i={i}"), ""))
+                .collect(),
+        ),
+    )
+    .await;
+    let expected = [
+        Value::I64(42),
+        Value::Bool(true),
+        Value::I64(-1),
+        Value::I64(2),
+        Value::I64(3),
+        Value::I64(-4),
+        Value::I64(5),
+        Value::I64(-6),
+        Value::I64(7),
+        Value::F64(1.5),
+        Value::F64(2.5),
+        Value::Str("hello".into()),
+        Value::Str("text".into()),
+        Value::I64(1577836800000),
+    ];
+    for (s, v) in values.iter().zip(expected) {
+        assert_eq!(s.value, v);
+        assert!(s.quality.is_good())
+    }
+    assert_eq!(values[14].quality, Quality::bad(Quality::INVALID_VALUE));
+    assert_eq!(values[15].quality, Quality::bad(Quality::CONFIG_ERROR));
+    assert_eq!(
+        ua_write(&mut c, 32768.).await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    let mut changing = ua_batch();
+    changing.points[0] = point("ns=2;i=16", "uint32");
+    changing.period_ms = 200;
+    let mut changes = c.subscribe(changing).await.unwrap().into_inner();
+    let old = ua_next(&mut changes).await;
+    let new = ua_next(&mut changes).await;
+    assert_ne!(old.value, new.value);
+    assert!(old.source_ts < new.source_ts);
+    ua_roundtrip(&mut c).await;
+    drop(changes);
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+    s.stop().await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_05_opcua_none() {
+    ua_case(false).await
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_05_opcua_secure_reject_trust_login() {
+    ua_case(true).await
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac_m8_06_opcua_restart() {
+    let (tmp, s, mut c) = start("opcua").await;
+    let dir = tmp.path().join("server");
+    let server = ua_fixture::Server::start(&dir, 0, 42, 15).await;
+    let port = server.port;
+    open(
+        &mut c,
+        "ua",
+        json!({"endpoint":server.url(),"mode":"subscribe","pkiDir":tmp.path().join("client"),"securityPolicy":"Basic256Sha256","securityMode":"SignAndEncrypt","trustServer":true}),
+    )
+    .await;
+    let mut stream = c.subscribe(ua_batch()).await.unwrap().into_inner();
+    assert_eq!(ua_next(&mut stream).await.value, Value::I64(42));
+    let start = std::time::Instant::now();
+    let server = timeout(Duration::from_secs(10), async {
+        server.stop().await;
+        assert_eq!(
+            ua_next(&mut stream).await.quality,
+            Quality::bad(Quality::COMM_FAILURE)
+        );
+        let server = ua_fixture::Server::start(&dir, port, 77, 15).await;
+        loop {
+            let sample = ua_next(&mut stream).await;
+            if sample.quality.is_good() {
+                assert_eq!(sample.value, Value::I64(77));
+                break;
+            }
+        }
+        server
+    })
+    .await
+    .unwrap();
+    eprintln!("OPC UA recovery {:?}", start.elapsed());
+    ua_write(&mut c, 55.).await.unwrap();
+    assert_eq!(ua_next(&mut stream).await.value, Value::I64(55));
+    drop(stream);
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+    s.stop().await;
+}
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ac_m8_05_opcua_open62541() {
+    let Some(exe) = std::env::var_os("OCTAVIA_TEST_OPEN62541") else {
+        eprintln!("skip open62541 interop without the Linux fixture");
+        return;
+    };
+    let addr = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let url = format!("opc.tcp://{addr}/");
+    let mut server = Command::new(exe)
+        .arg(&url)
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while tokio::net::TcpStream::connect(addr).await.is_err() {
+            assert!(server.try_wait().unwrap().is_none());
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (tmp, s, mut c) = start("opcua").await;
+    open(
+        &mut c,
+        "ua",
+        json!({"endpoint":url,"mode":"subscribe","pkiDir":tmp.path().join("client")}),
+    )
+    .await;
+    ua_write(&mut c, 42.).await.unwrap();
+    ua_roundtrip(&mut c).await;
+    c.close_session(DeviceRef {
+        device_id: "ua".into(),
+    })
+    .await
+    .unwrap();
+    s.stop().await;
+}
+
+mod dotnet {
+    use super::*;
+    use octavia_config::{plan, ConfigDocument};
+    use octavia_core::{Core, Policy};
+    use std::path::PathBuf;
+    use tokio::sync::OnceCell;
+
+    static PUBLISH: OnceCell<Option<PathBuf>> = OnceCell::const_new();
+
+    async fn fixture() -> Option<(tempfile::TempDir, Core, ConfigDocument)> {
+        let publish = PUBLISH
+            .get_or_init(|| async {
+                if let Err(e) = Command::new("dotnet").arg("--version").output().await {
+                    assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+                    return None;
+                }
+                if let Some(dir) = std::env::var_os("OCTAVIA_DOTNET_HOST_DIR") {
+                    return Some(dir.into());
+                }
+                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/dotnet");
+                let rid = if cfg!(windows) {
+                    "win-x64"
+                } else if cfg!(target_arch = "aarch64") {
+                    "linux-arm64"
+                } else {
+                    "linux-x64"
+                };
+                assert!(Command::new("dotnet")
+                    .args([
+                        "publish",
+                        "../dotnet/DriverHost",
+                        "-c",
+                        "Release",
+                        "-r",
+                        rid,
+                        "--self-contained",
+                        "false",
+                        "-p:PublishReadyToRun=true",
+                        "-o"
+                    ])
+                    .arg(&dir)
+                    .status()
+                    .await
+                    .unwrap()
+                    .success());
+                Some(dir)
+            })
+            .await;
+        let Some(dir) = publish else {
+            eprintln!("Skipping .NET host test: dotnet missing from PATH");
+            return None;
+        };
+        let dir = dir.clone();
+        let (tmp, catalog) = tokio::task::spawn_blocking(move || {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("plugins");
+            let dest = root.join("octavia.driver.dotnet/0.1.0");
+            std::fs::create_dir_all(&dest).unwrap();
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(entry.path(), dest.join(entry.file_name())).unwrap();
+                }
+            }
+            let catalog = PluginCatalog::scan_with_dev_mode(root, true);
+            assert_eq!(catalog.plugins.len(), 1, "{:?}", catalog.events);
+            (tmp, catalog)
+        })
+        .await
+        .unwrap();
+        let empty: ConfigDocument =
+            serde_json::from_value(json!({"version":1,"node":{"id":"node"},"channels":[]}))
+                .unwrap();
+        let core = Core::start(
+            empty.clone(),
+            catalog,
+            tmp.path().into(),
+            tokio::sync::mpsc::channel(100).0,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        Some((tmp, core, empty))
+    }
+
+    fn config(devices: usize) -> ConfigDocument {
+        let devices: Vec<_> = (0..devices)
+            .map(|d| {
+                let points: Vec<_> = (0..100)
+                    .map(|p| {
+                        let id = format!("temp{d}_{p}");
+                        json!({"id":id,"name":id,"type":"float","address":id,"scan":"normal"})
+                    })
+                    .collect();
+                json!({
+                    "id":format!("d{d}"), "params":{"driver":"Simulator"},
+                    "scanGroups":{"normal":"1s"}, "points":points
+                })
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "version":1, "node":{"id":"node"},
+            "channels":[{"id":"ch","driver":"octavia.driver.dotnet","devices":devices}]
+        }))
+        .unwrap()
+    }
+
+    async fn child(root: PathBuf) -> Option<u32> {
+        tokio::task::spawn_blocking(move || {
+            use sysinfo::{Pid, ProcessesToUpdate, System};
+            let mut sys = System::new();
+            sys.refresh_processes(ProcessesToUpdate::All, true);
+            let exe = root
+                .join("plugins/octavia.driver.dotnet/0.1.0")
+                .join(format!(
+                    "Octavia.DriverHost{}",
+                    std::env::consts::EXE_SUFFIX
+                ));
+            sys.processes()
+                .values()
+                .find(|p| {
+                    p.parent() == Some(Pid::from_u32(std::process::id()))
+                        && p.exe()
+                            .is_some_and(|path| path.canonicalize().ok() == exe.canonicalize().ok())
+                })
+                .map(|p| p.pid().as_u32())
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn ac_m8_09_on_demand() {
+        let Some((tmp, mut core, empty)) = fixture().await else {
+            return;
+        };
+        assert_eq!(core.supervisors().count(), 0);
+        assert_eq!(child(tmp.path().into()).await, None);
+        let mut doc = config(1);
+        doc.channels[0].devices[0]
+            .params
+            .insert("heapLimitMb".into(), json!(128));
+        core.apply(doc.clone(), plan(&empty, &doc)).await.unwrap();
+        let (_, host) = core.supervisors().next().unwrap();
+        timeout(
+            Duration::from_secs(20),
+            host.state().wait_for(|v| *v == State::Ready),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(host.dotnet_heap_bytes(), Some(128 << 20));
+        assert_eq!(child(tmp.path().into()).await, Some(host.pid().unwrap()));
+        #[cfg(unix)]
+        {
+            use nix::sys::signal::{kill, Signal};
+            let pid = host.pid().unwrap();
+            kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGKILL).unwrap();
+            timeout(Duration::from_secs(20), async {
+                while host.pid().is_none_or(|current| current == pid) {
+                    sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        let removed = config(0);
+        core.apply(removed.clone(), plan(&doc, &removed))
+            .await
+            .unwrap();
+        assert_eq!(core.supervisors().count(), 0);
+        timeout(Duration::from_secs(10), async {
+            while child(tmp.path().into()).await.is_some() {
+                sleep(Duration::from_millis(100)).await
+            }
+        })
+        .await
+        .unwrap();
+        core.shutdown().await;
+    }
+
+    async fn collect(seconds: u64) {
+        let Some((_tmp, mut core, empty)) = fixture().await else {
+            return;
+        };
+        let doc = config(3);
+        let feed = core.bus.subscribe(3000, Policy::TryOrCount);
+        core.apply(doc.clone(), plan(&empty, &doc)).await.unwrap();
+        let (_, host) = core.supervisors().next().unwrap();
+        let mut counts = std::collections::HashMap::new();
+        let mut rss = vec![];
+        timeout(Duration::from_secs(20), async {
+            while counts.len() < 300 {
+                let sample = feed.receiver.recv().await.unwrap();
+                assert!(sample.quality.is_good());
+                counts.insert(sample.point, 0u64);
+            }
+        })
+        .await
+        .unwrap();
+        let start = tokio::time::Instant::now();
+        for tick in 1..=seconds {
+            let deadline = start + Duration::from_secs(tick) + Duration::from_millis(400);
+            while let Ok(Ok(s)) = tokio::time::timeout_at(deadline, feed.receiver.recv()).await {
+                if s.quality.is_good() {
+                    *counts.get_mut(&s.point).unwrap() += 1;
+                }
+            }
+            let m = host.metrics().pop().unwrap();
+            assert_eq!(m.restarts, 0);
+            assert!(m.rss_bytes > 0 && m.rss_bytes <= 256 << 20, "{m:?}");
+            rss.push(m.rss_bytes);
+        }
+        let actual: u64 = counts.values().map(|n| (*n).min(seconds)).sum();
+        let expected = seconds * 300;
+        eprintln!(
+            "M8-08 {actual}/{expected} {:.6}% RSS bytes start/peak/end {}/{}/{}",
+            100. * actual as f64 / expected as f64,
+            rss[0],
+            rss.iter().max().unwrap(),
+            rss.last().unwrap()
+        );
+        core.shutdown().await;
+        assert!(actual * 10000 >= expected * 9999);
+    }
+    #[tokio::test]
+    async fn ac_m8_08_short() {
+        collect(60).await
+    }
+    #[tokio::test]
+    #[ignore = "hour-long C# simulator run"]
+    async fn ac_m8_08_full() {
+        collect(
+            60 * std::env::var("OCTAVIA_M8_08_MINUTES").map_or(60, |s| s.parse::<u64>().unwrap()),
+        )
+        .await
+    }
+}

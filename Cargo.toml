@@ -12,7 +12,9 @@ members = [
     "drivers/mqtt-sub",
     "drivers/modbus",
     "drivers/host",
+    "drivers/opcua",
     "storage/sqlite",
+    "sinks/mqtt",
     "tests",
 ]
 exclude = ["poc", "processors"]
@@ -45,3 +47,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 wasmtime = {version="=39.0.1",default-features=false,features=["component-model","runtime","cranelift","std"]}
+
+# Keep first-use RSA key generation within the engine's OpenSession deadline in debug builds.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3

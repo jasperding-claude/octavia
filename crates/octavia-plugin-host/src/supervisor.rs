@@ -38,6 +38,7 @@ pub struct SidecarMetrics {
 }
 #[derive(Clone, Debug)]
 pub struct SupervisorConfig {
+    pub dotnet_heap_bytes: Option<u64>,
     pub initial_backoff: Duration,
     pub max_backoff: Duration,
     pub healthy: Duration,
@@ -48,6 +49,7 @@ pub struct SupervisorConfig {
 impl Default for SupervisorConfig {
     fn default() -> Self {
         Self {
+            dotnet_heap_bytes: None,
             initial_backoff: Duration::from_millis(500),
             max_backoff: Duration::from_secs(30),
             healthy: Duration::from_secs(60),
@@ -69,6 +71,7 @@ impl EventPublisher for mpsc::UnboundedSender<Event> {
 }
 
 pub struct SidecarSupervisor {
+    dotnet_heap_bytes: Option<u64>,
     control: mpsc::UnboundedSender<()>,
     state: watch::Receiver<State>,
     connection: watch::Receiver<Option<(u32, Channel)>>,
@@ -117,6 +120,7 @@ impl SidecarSupervisor {
         let (state, rx) = watch::channel(State::Starting);
         let (connection, conn) = watch::channel(None);
         let (metrics, samples) = watch::channel(None);
+        let dotnet_heap_bytes = config.dotnet_heap_bytes;
         tokio::spawn(
             Worker {
                 plugin,
@@ -131,6 +135,7 @@ impl SidecarSupervisor {
             .run(control),
         );
         Ok(Self {
+            dotnet_heap_bytes,
             control: tx,
             state: rx,
             connection: conn,
@@ -142,6 +147,9 @@ impl SidecarSupervisor {
     }
     pub fn channel(&self) -> Option<Channel> {
         self.connection.borrow().as_ref().map(|v| v.1.clone())
+    }
+    pub fn dotnet_heap_bytes(&self) -> Option<u64> {
+        self.dotnet_heap_bytes
     }
     pub fn pid(&self) -> Option<u32> {
         self.connection.borrow().as_ref().map(|v| v.0)
@@ -179,7 +187,11 @@ impl Worker {
         loop {
             self.transition(State::Starting, None);
             let mut ready = None;
-            let result = match spawn(&self.plugin.entry, &self.path) {
+            let result = match spawn(
+                &self.plugin.entry,
+                &self.path,
+                self.config.dotnet_heap_bytes,
+            ) {
                 Ok((mut child, _ownership)) => {
                     let child_pid = child.id().unwrap_or_default();
                     let outcome = tokio::select! {
@@ -189,6 +201,18 @@ impl Worker {
                     };
                     if child.id().is_some() {
                         terminate(&mut child).await;
+                    }
+                    // A killed Kestrel process leaves its socket behind. Reap it
+                    // before rebinding the same supervisor-owned endpoint.
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::FileTypeExt;
+                        if tokio::fs::symlink_metadata(&self.path)
+                            .await
+                            .is_ok_and(|m| m.file_type().is_socket())
+                        {
+                            let _ = tokio::fs::remove_file(&self.path).await;
+                        }
                     }
                     outcome
                 }
@@ -266,6 +290,10 @@ async fn handshake(plugin: &InstalledPlugin, path: &Path) -> Result<Channel, Han
                 .await?
                 .into_inner()
         }
+        Kind::Sink => octavia_sdk::proto::sink::sink_client::SinkClient::new(channel.clone())
+            .describe(Empty {})
+            .await?
+            .into_inner(),
         _ => return Err(HandshakeError::Unsupported),
     };
     let m = &plugin.manifest;
@@ -346,8 +374,11 @@ type Ownership = ();
 #[cfg(windows)]
 type Ownership = std::os::windows::io::OwnedHandle;
 
-fn spawn(entry: &Path, path: &Path) -> io::Result<(Child, Ownership)> {
+fn spawn(entry: &Path, path: &Path, heap: Option<u64>) -> io::Result<(Child, Ownership)> {
     let mut command = Command::new(entry);
+    if let Some(bytes) = heap {
+        command.env("DOTNET_GCHeapHardLimit", format!("{bytes:X}"));
+    }
     command.arg("--listen").arg(path).kill_on_drop(true);
     #[cfg(target_os = "linux")]
     {

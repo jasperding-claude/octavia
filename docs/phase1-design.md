@@ -311,7 +311,7 @@ world processor {
 | 驱动 | 实现 | 阶段 1 范围 |
 | --- | --- | --- |
 | `octavia.driver.modbus` | tokio-modbus | TCP 与 RTU；功能码 1/2/3/4 读、5/6/15/16 写；地址格式沿用原型；连续地址合并批量读；RTU 由通道独占串口，同一通道下多个站号串行访问 |
-| `octavia.driver.opcua` | 先评估 async-opcua，订阅或安全策略覆盖不足时改为封装 open62541 | 浏览不做；按 NodeId 读、写；订阅（监视项 + 采样间隔）；安全策略 None 与 Basic256Sha256；用户名密码与匿名登录 |
+| `octavia.driver.opcua` | async-opcua 0.19（纯 Rust，2026-12-17 评估选定） | 浏览不做；按 NodeId 读、写；订阅（监视项 + 采样间隔）；安全策略 None 与 Basic256Sha256；用户名密码与匿名登录 |
 | `octavia.driver.mqtt-sub` | rumqttc | 订阅话题，按配置的 JSON 路径把载荷映射到点位；支持 TLS |
 | `octavia.driver.simulator` | 自行实现 | 架构 4.2 的 8 种波形可叠加；CSV 回放；全部 8 种故障类型；`simulator.inject_fault` 经 `Write` 通道下发到 sidecar |
 | `octavia.driver.host` | sysinfo | 架构 4.2 列出的全部点位；Linux 与 Windows；容器中读 cgroup v1 / v2 限额；拿不到的点位质量为 Bad；默认周期 5 秒；默认配置中启用 |
@@ -325,7 +325,9 @@ Modbus 地址格式（兼容原型的 `40001` 写法）：
 - 值的映射：`Value` 没有无符号 64 位和数组类型，`uint64` 超出 `i64` 范围时以十进制字符串输出；多线圈写（FC15）的值用 JSON 布尔数组字符串表示，如 `"[true,false,true]"`。
 - 批量合并：同一扫描组、同一区域、地址连续或间隔不超过 `maxGap`（设备参数，默认 8 个寄存器）的点位合并为一次读，单次不超过协议上限（寄存器 125、线圈 2000）。
 
-OPC UA 库的选择在 M8 第一周用一个 2 天的评估定下来，评估项：订阅、Basic256Sha256、断线重连、读 1000 个节点的耗时。
+OPC UA 库已于 2026-12-17 评估选定 async-opcua 0.19，原始数据见 `drivers/opcua/EVALUATION.md`。两个库在订阅、Basic256Sha256 和读 1000 个节点的耗时上都达标（中位数均不到 1 毫秒，差距在测量误差内）。选 async-opcua 的理由：服务器重启后能自动恢复订阅（约 475 毫秒），open62541 需要应用自己重建；构建只需要 Rust 工具链，open62541 要 C 编译器、CMake 和 libclang，Windows 和 ARM 交叉编译更麻烦。两者许可证都是 MPL-2.0。
+
+OPC UA 证书目录默认是 `<数据目录>/pki/opcua`，由引擎在启动驱动时传入 `pkiDir` 参数。被拒绝的服务器证书存进 `rejected/`，人工核对指纹后原样移到 `trusted/` 才放行。
 
 ## 8. 存储与输出
 

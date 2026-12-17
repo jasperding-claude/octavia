@@ -731,7 +731,7 @@ flowchart TB
 | 批次 | 驱动 | 方式 | 说明 |
 | --- | --- | --- | --- |
 | 1 | Modbus TCP/RTU、MQTT 订阅、HTTP/REST、Sparkplug B、仿真器 | 成熟 Rust 库 | Modbus TCP 已在 PoC 中完成；RTU 需补串口支持 |
-| 1 | OPC UA | async-opcua，或封装 open62541 | 先评估 async-opcua 对订阅、安全策略的覆盖，不足则改用 open62541 |
+| 1 | OPC UA | async-opcua | 2026-12-17 评估选定（见阶段 1 设计第 7 节）：订阅、安全策略、断线恢复均满足，构建只需 Rust 工具链 |
 | 2 | 三菱 MC / FX、欧姆龙 FINS / HostLink、基恩士 KV、松下 Mewtocol、MTConnect | 自行实现 | 报文格式简单，以原型 C# 实现为参考，每种约几天到两周 |
 | 2 | 西门子 S7、倍福 ADS、EtherNet/IP | 自行实现或采用社区库后加固 | 协议较复杂，影子运行时间加长 |
 | 3 | IEC 61850、IEC 104、DNP3、BACnet、DLMS、M-Bus | 封装成熟 C 库（libiec61850、lib60870、bacnet-stack 等）或购买商业库 | DNP3 的 Rust 库商用需授权 |
