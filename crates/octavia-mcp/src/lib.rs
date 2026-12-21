@@ -91,6 +91,19 @@ impl Engine {
             n.core.shutdown().await
         }
     }
+    pub async fn core_liveness(&self, stale_after: Duration) -> bool {
+        self.node
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|node| node.core.liveness(stale_after))
+    }
+    #[doc(hidden)]
+    pub async fn stall_scans_for_test(&self) {
+        if let Some(node) = self.node.lock().await.as_ref() {
+            node.core.stall_scans_for_test();
+        }
+    }
     // Only undo the version under observation. A later operator change wins.
     fn monitor_apply(&self, previous: u64, version: u64) {
         let weak = Arc::downgrade(&self.node);

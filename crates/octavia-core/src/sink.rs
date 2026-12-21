@@ -4,6 +4,7 @@ use octavia_sdk::proto::{
     sink::{sink_client::SinkClient, Batch, SinkSample},
 };
 use serde_json::{json, Value as Json};
+use std::future::Future;
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct SinkStats {
@@ -28,6 +29,20 @@ impl Output {
     }
 }
 type Shared = Arc<Mutex<Output>>;
+
+async fn with_heartbeat<F, T>(heartbeat: &Arc<Mutex<Instant>>, future: F) -> T
+where
+    F: Future<Output = T>,
+{
+    tokio::pin!(future);
+    let mut pulse = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            result = &mut future => return result,
+            _ = pulse.tick() => *heartbeat.lock() = Instant::now(),
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Hub {
     pub outputs: HashMap<String, Shared>,
@@ -91,6 +106,7 @@ pub(super) struct Instance {
     plugin: octavia_config::PluginRef,
     out: Shared,
     task: Task,
+    pub heartbeat: Arc<Mutex<Instant>>,
 }
 impl Instance {
     pub fn stats(&self) -> SinkStats {
@@ -146,6 +162,7 @@ async fn consume(
     bus: Events,
     id: String,
     params: String,
+    heartbeat: Arc<Mutex<Instant>>,
 ) {
     let mut client = None;
     let mut pid = None;
@@ -154,6 +171,7 @@ async fn consume(
     let mut dropped = 0;
     loop {
         tick.tick().await;
+        *heartbeat.lock() = Instant::now();
         let n = out.lock().stats.dropped_batches;
         if n != dropped {
             warning(&bus, &id, json!({"droppedBatches":n-dropped}));
@@ -207,7 +225,7 @@ async fn consume(
             }
             Ok::<_, tonic::Status>(())
         };
-        let error = match timeout(Duration::from_secs(10), work).await {
+        let error = match with_heartbeat(&heartbeat, timeout(Duration::from_secs(10), work)).await {
             Ok(Ok(())) => continue,
             Ok(Err(e)) => e.to_string(),
             Err(_) => "sink RPC timeout".to_string(),
@@ -218,7 +236,7 @@ async fn consume(
             warning(&bus, &id, status);
         }
         client = None;
-        tokio::time::sleep(Duration::from_millis(500)).await
+        with_heartbeat(&heartbeat, tokio::time::sleep(Duration::from_millis(500))).await
     }
 }
 impl Core {
@@ -294,12 +312,14 @@ impl Core {
             );
             let out = Shared::default();
             self.events.sinks().outputs.insert(id.clone(), out.clone());
+            let heartbeat = Arc::new(Mutex::new(Instant::now()));
             let task = Task(tokio::spawn(consume(
                 host.clone(),
                 out.clone(),
                 self.events.clone(),
                 id.clone(),
                 params.clone(),
+                heartbeat.clone(),
             )));
             self.sinks.push(Instance {
                 id,
@@ -308,6 +328,7 @@ impl Core {
                 params,
                 out,
                 task,
+                heartbeat,
             })
         }
         Ok(())

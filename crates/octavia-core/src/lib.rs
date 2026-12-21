@@ -223,6 +223,29 @@ pub struct Core {
     alarms: alarm::Worker,
 }
 impl Core {
+    /// Returns whether every active core subsystem has made progress recently.
+    /// A subsystem that is not configured is omitted from the check.
+    pub fn liveness(&self, stale_after: Duration) -> bool {
+        if self.devices.values().any(|d| {
+            let state = d.stats.lock().state;
+            matches!(state, State::Online | State::Degraded)
+                && d.groups
+                    .borrow()
+                    .iter()
+                    .any(|g| g.beat.lock().elapsed() >= stale_after)
+        }) {
+            return false;
+        }
+        self.pipeline.liveness(stale_after)
+            && self
+                .storage
+                .iter()
+                .all(|i| i.heartbeat.lock().elapsed() < stale_after)
+            && self
+                .sinks
+                .iter()
+                .all(|i| i.heartbeat.lock().elapsed() < stale_after)
+    }
     pub async fn start(
         doc: ConfigDocument,
         catalog: PluginCatalog,
@@ -308,7 +331,6 @@ impl Core {
                 .collect(),
         }
     }
-    #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn stall_scan_for_test(&self, id: &str, name: &str) {
         for g in self.devices[id]
@@ -318,6 +340,14 @@ impl Core {
             .filter(|g| g.name == name)
         {
             g.stall.store(true, Relaxed)
+        }
+    }
+    #[doc(hidden)]
+    pub fn stall_scans_for_test(&self) {
+        for device in self.devices.values() {
+            for group in device.groups.borrow().iter() {
+                group.freeze.store(true, Relaxed);
+            }
         }
     }
     async fn stop_device(&mut self, id: &str) {

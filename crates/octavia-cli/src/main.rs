@@ -9,7 +9,12 @@ use rmcp::{
     ClientHandler, RoleClient, ServiceExt,
 };
 use serde_json::{json, Value};
-use std::{path::PathBuf, time::SystemTime};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 use tokio::fs;
 
 #[derive(Parser)]
@@ -87,6 +92,10 @@ enum Cmd {
     },
     Service {
         action: String,
+        #[arg(long)]
+        purge: bool,
+        #[arg(long)]
+        install_dir: Option<PathBuf>,
     },
 }
 #[derive(Subcommand)]
@@ -306,7 +315,14 @@ async fn request(cmd: Cmd) -> Result<(&'static str, Value)> {
             ("token.create", json!({"name":name,"role":role}))
         }
         Token(self::Token::Revoke { name }) => ("token.revoke", json!({"name":name})),
-        Service { .. } => bail!("not available until M10"),
+        Service {
+            action,
+            purge,
+            install_dir,
+        } => {
+            service_command(&action, purge, install_dir.as_deref())?;
+            return Ok(("", json!({"ok":true})));
+        }
     })
 }
 fn output(v: Value, raw: bool, csv: bool) -> Result<()> {
@@ -380,6 +396,15 @@ impl ClientHandler for Client {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    if let Cmd::Service {
+        action,
+        purge,
+        install_dir,
+    } = &args.cmd
+    {
+        service_command(action, *purge, install_dir.as_deref())?;
+        return Ok(());
+    }
     let csv = matches!(args.cmd, Cmd::History { csv: true, .. });
     let follow = matches!(args.cmd, Cmd::Events { follow: true, .. });
     let (name, mut body) = request(args.cmd).await?;
@@ -440,6 +465,192 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+struct WindowsServiceDefinition {
+    name: &'static str,
+    executable: PathBuf,
+    arguments: Vec<String>,
+    data_dir: PathBuf,
+    reset_seconds: u32,
+    restart_delays_ms: [u32; 3],
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_service_definition(
+    install_dir: &Path,
+    data_dir: &Path,
+) -> Result<WindowsServiceDefinition> {
+    anyhow::ensure!(
+        install_dir.is_absolute(),
+        "install directory must be absolute"
+    );
+    anyhow::ensure!(data_dir.is_absolute(), "data directory must be absolute");
+    Ok(WindowsServiceDefinition {
+        name: "Octavia",
+        executable: install_dir.join("octavia-engine.exe"),
+        arguments: vec!["service-run".into()],
+        data_dir: data_dir.to_owned(),
+        reset_seconds: 86_400,
+        restart_delays_ms: [2_000, 2_000, 10_000],
+    })
+}
+fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::fs;
+        use std::process::Command;
+        let unit = "/etc/systemd/system/octavia.service";
+        let install_dir = install_dir.map(PathBuf::from).unwrap_or(
+            std::env::current_exe()?
+                .parent()
+                .context("executable has no directory")?
+                .to_owned(),
+        );
+        if action == "install" {
+            let is_root = Command::new("id")
+                .arg("-u")
+                .output()
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim() == "0")
+                .unwrap_or(false);
+            if !is_root {
+                bail!("service install requires root")
+            }
+        }
+        if !Path::new("/run/systemd/system").exists() {
+            bail!("service not available until M10: systemd is not running")
+        }
+        match action {
+            "install" => {
+                if !install_dir.is_absolute() {
+                    bail!("install directory must be absolute")
+                }
+                if !Command::new("id")
+                    .args(["-u", "octavia"])
+                    .status()?
+                    .success()
+                {
+                    let status = Command::new("useradd")
+                        .args([
+                            "--system",
+                            "--no-create-home",
+                            "--shell",
+                            "/usr/sbin/nologin",
+                            "octavia",
+                        ])
+                        .status()?;
+                    anyhow::ensure!(status.success(), "failed to create system user octavia");
+                }
+                fs::create_dir_all("/var/lib/octavia")?;
+                fs::set_permissions("/var/lib/octavia", fs::Permissions::from_mode(0o750))?;
+                let status = Command::new("chown")
+                    .args(["octavia:octavia", "/var/lib/octavia"])
+                    .status()?;
+                anyhow::ensure!(status.success(), "failed to set data directory owner");
+                fs::write(
+                    unit,
+                    octavia_config::systemd_service_unit(&install_dir)
+                        .map_err(anyhow::Error::msg)?,
+                )?;
+                let status = Command::new("systemctl").args(["daemon-reload"]).status()?;
+                anyhow::ensure!(status.success(), "systemctl daemon-reload failed");
+                let status = Command::new("systemctl")
+                    .args(["enable", "--now", "octavia"])
+                    .status()?;
+                anyhow::ensure!(status.success(), "systemctl enable --now failed");
+            }
+            "uninstall" => {
+                let _ = Command::new("systemctl")
+                    .args(["disable", "--now", "octavia"])
+                    .status();
+                let _ = fs::remove_file(unit);
+                if purge {
+                    let _ = fs::remove_dir_all("/var/lib/octavia");
+                }
+            }
+            "start" | "stop" | "status" => {
+                let s = Command::new("systemctl")
+                    .args([action, "octavia"])
+                    .status()?;
+                anyhow::ensure!(s.success(), "systemctl failed");
+            }
+            _ => bail!("unknown service action"),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let install_dir = install_dir.map(PathBuf::from).unwrap_or(
+            std::env::current_exe()?
+                .parent()
+                .context("executable has no directory")?
+                .to_owned(),
+        );
+        let data_dir = PathBuf::from(
+            std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()),
+        )
+        .join("Octavia");
+        let definition = windows_service_definition(&install_dir, &data_dir)?;
+        let admin = std::process::Command::new("net")
+            .args(["session"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        anyhow::ensure!(
+            admin,
+            "Windows service management requires Administrator privileges"
+        );
+        let run_sc = |args: &[&str]| -> Result<()> {
+            let status = std::process::Command::new("sc.exe").args(args).status()?;
+            anyhow::ensure!(status.success(), "sc.exe command failed");
+            Ok(())
+        };
+        match action {
+            "install" => {
+                std::fs::create_dir_all(&data_dir)?;
+                let _ = std::process::Command::new("icacls")
+                    .args([
+                        data_dir.to_string_lossy().as_ref(),
+                        "/inheritance:r",
+                        "/grant:r",
+                        "SYSTEM:(OI)(CI)F",
+                        "Administrators:(OI)(CI)F",
+                    ])
+                    .status();
+                let bin = format!(
+                    "binPath= \"{} service-run\"",
+                    definition.executable.display()
+                );
+                run_sc(&[
+                    "create",
+                    "Octavia",
+                    &bin,
+                    "start=",
+                    "auto",
+                    "DisplayName=",
+                    "Octavia",
+                ])?;
+                run_sc(&[
+                    "failure",
+                    "Octavia",
+                    "reset=",
+                    "86400",
+                    "actions=",
+                    "restart/2000/restart/2000/restart/10000",
+                ])?;
+                run_sc(&["start", "Octavia"])?;
+            }
+            "uninstall" => {
+                let _ = run_sc(&["stop", "Octavia"]);
+                run_sc(&["delete", "Octavia"])?;
+                if purge {
+                    std::fs::remove_dir_all(data_dir)?;
+                }
+            }
+            "start" | "stop" | "status" => run_sc(&[action, "Octavia"])?,
+            _ => bail!("unknown service action"),
+        }
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +697,29 @@ mod tests {
         assert!(timestamp("-1h").is_ok());
         assert!(timestamp("2026-12-01T00:00:00Z").is_ok());
         assert!(timestamp("invalid").is_err());
+    }
+    #[test]
+    fn ac_m10_02_unit_definition() {
+        #[cfg(unix)]
+        {
+            let u =
+                octavia_config::systemd_service_unit(Path::new("/usr/bin")).expect("absolute path");
+            assert!(u.contains("Type=notify"));
+            assert!(u.contains("WatchdogSec=30"));
+            assert!(u.contains("Restart=always"));
+            assert!(u.contains("User=octavia"));
+            assert!(u.contains("ExecStart=/usr/bin/octavia-engine run --data-dir /var/lib/octavia"));
+            assert!(octavia_config::systemd_service_unit(Path::new("relative")).is_err());
+        }
+        assert_eq!(
+            windows_service_definition(Path::new("/opt/octavia"), Path::new("/var/lib/octavia"))
+                .expect("definition")
+                .restart_delays_ms,
+            [2_000, 2_000, 10_000]
+        );
+        assert!(
+            windows_service_definition(Path::new("relative"), Path::new("/var/lib/octavia"))
+                .is_err()
+        );
     }
 }

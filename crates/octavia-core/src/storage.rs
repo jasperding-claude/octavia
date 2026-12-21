@@ -4,9 +4,24 @@ use octavia_sdk::proto::{
     common::OpenRequest,
     storage::{storage_client::StorageClient, EventQuery, QueryRequest, Retention, Row},
 };
+use std::future::Future;
 use tonic::Status;
 use wal::{Input, Writer};
 type Client = StorageClient<tonic::transport::Channel>;
+
+async fn with_heartbeat<F, T>(heartbeat: &Arc<Mutex<Instant>>, future: F) -> T
+where
+    F: Future<Output = T>,
+{
+    tokio::pin!(future);
+    let mut pulse = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            result = &mut future => return result,
+            _ = pulse.tick() => *heartbeat.lock() = Instant::now(),
+        }
+    }
+}
 
 pub(super) struct Instance {
     pub config: Storage,
@@ -14,6 +29,7 @@ pub(super) struct Instance {
     writer: Writer,
     task: Consumer,
     client: Arc<RwLock<Option<Client>>>,
+    pub heartbeat: Arc<Mutex<Instant>>,
 }
 // A failed Core::start or an implicit Core drop must also stop the supervisor.
 struct Consumer(JoinHandle<()>);
@@ -46,14 +62,18 @@ async fn consume(
     shared: Arc<RwLock<Option<Client>>>,
     params_json: String,
     retention: Option<i64>,
+    heartbeat: Arc<Mutex<Instant>>,
 ) {
     let mut state = host.state();
     let mut backoff = Duration::from_millis(100);
     loop {
-        if state
-            .wait_for(|s| *s == octavia_plugin_host::State::Ready)
-            .await
-            .is_err()
+        *heartbeat.lock() = Instant::now();
+        if with_heartbeat(
+            &heartbeat,
+            state.wait_for(|s| *s == octavia_plugin_host::State::Ready),
+        )
+        .await
+        .is_err()
         {
             break;
         }
@@ -62,7 +82,7 @@ async fn consume(
             continue;
         };
         let mut client = Client::new(channel).max_decoding_message_size(256 << 20);
-        let session = async {
+        let session = with_heartbeat(&heartbeat, async {
             timeout(
                 Duration::from_secs(10),
                 client.open(OpenRequest {
@@ -101,7 +121,7 @@ async fn consume(
                 }
                 backoff = Duration::from_millis(100);
             }
-        };
+        });
         tokio::select! {
             status = session => match status {
                 Ok(()) => break,
@@ -113,7 +133,7 @@ async fn consume(
         if tx.send(Input::Offline).is_err() {
             break;
         }
-        tokio::time::sleep(backoff).await;
+        with_heartbeat(&heartbeat, tokio::time::sleep(backoff)).await;
         backoff = (backoff * 2).min(Duration::from_secs(5));
     }
 }
@@ -179,6 +199,7 @@ impl Core {
                 .await?,
             );
             let client = Arc::default();
+            let heartbeat = Arc::new(Mutex::new(Instant::now()));
             let task = tokio::spawn(consume(
                 host.clone(),
                 writer.tx.clone(),
@@ -186,12 +207,14 @@ impl Core {
                 serde_json::json!(params).to_string(),
                 cfg.retention
                     .map(|p| p.0.as_millis().min(i64::MAX as u128) as i64),
+                heartbeat.clone(),
             ));
             self.storage.push(Instance {
                 config: cfg.clone(),
                 host,
                 task: Consumer(task),
                 client,
+                heartbeat,
                 writer,
             });
         }
