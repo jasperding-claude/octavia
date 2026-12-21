@@ -9,6 +9,7 @@ clap={version="4",features=["derive"]}
 ed25519-dalek="2"
 octavia-config={path="../crates/octavia-config"}
 octavia-plugin-host={path="../crates/octavia-plugin-host"}
+octavia-sdk={path="../crates/octavia-sdk"}
 rand="0.8"
 serde_json="1"
 serde_norway="0.9"

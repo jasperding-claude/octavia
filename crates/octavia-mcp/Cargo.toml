@@ -26,6 +26,8 @@ sysinfo="0.37"
 fs2="0.4"
 uuid.workspace=true
 humantime="2"
+serde_norway = "0.9"
+tracing.workspace=true
 
 
 [lints]

@@ -3022,11 +3022,13 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2 0.10.9",
  "subtle",
  "sysinfo",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -6343,6 +6345,7 @@ dependencies = [
  "ed25519-dalek",
  "octavia-config",
  "octavia-plugin-host",
+ "octavia-sdk",
  "rand 0.8.8",
  "semver",
  "serde_json",

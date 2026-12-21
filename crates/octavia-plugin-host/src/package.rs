@@ -172,6 +172,15 @@ impl PluginCatalog {
         Self::scan_with_dev_mode(dir, false)
     }
     pub fn scan_with_dev_mode(dir: impl AsRef<Path>, dev_mode: bool) -> Self {
+        Self::scan_with_trust_dirs(dir, dev_mode, &[])
+    }
+    /// Scan a plugin directory and additionally load trust anchors from the supplied
+    /// installation directories. This keeps packaged trust separate from data-dir trust.
+    pub fn scan_with_trust_dirs(
+        dir: impl AsRef<Path>,
+        dev_mode: bool,
+        extra_trust_dirs: &[PathBuf],
+    ) -> Self {
         let dir = dir.as_ref();
         let mut catalog = Self {
             dev_mode,
@@ -180,8 +189,14 @@ impl PluginCatalog {
         if dev_mode {
             tracing::warn!("dev_mode enabled: plugin signature verification disabled")
         } else {
-            let trust = dir.parent().unwrap_or(Path::new(".")).join("trust");
-            if trust.exists() {
+            let mut trust_dirs = vec![dir.parent().unwrap_or(Path::new(".")).join("trust")];
+            trust_dirs.extend(extra_trust_dirs.iter().cloned());
+            trust_dirs.sort();
+            trust_dirs.dedup();
+            for trust in trust_dirs {
+                if !trust.exists() {
+                    continue;
+                }
                 for file in WalkDir::new(&trust).max_depth(1).min_depth(1) {
                     match file {
                         Ok(f) if f.path().extension().is_some_and(|e| e == "pub") => {

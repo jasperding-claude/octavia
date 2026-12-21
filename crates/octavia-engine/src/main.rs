@@ -105,12 +105,27 @@ async fn run_engine(
     } else {
         None
     };
+    let executable = std::env::current_exe()?;
+    let executable_dir = executable
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("engine executable has no parent directory"))?;
+    let install_root = if executable_dir.file_name().is_some_and(|name| name == "bin") {
+        executable_dir
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("bin directory has no install root"))?
+            .to_owned()
+    } else {
+        executable_dir.to_owned()
+    };
     let mut paths = vec![plugins_dir.unwrap_or_else(|| data_dir.join("plugins"))];
-    let adjacent = std::env::current_exe()?.with_file_name("plugins");
-    if adjacent != paths[0] && fs::try_exists(&adjacent).await? {
-        paths.push(adjacent)
+    let packaged_plugins = install_root.join("plugins");
+    if !paths.iter().any(|path| path == &packaged_plugins)
+        && fs::try_exists(&packaged_plugins).await?
+    {
+        paths.push(packaged_plugins)
     }
-    let engine = Engine::start(data_dir, paths, dev_mode).await?;
+    let engine =
+        Engine::start_with_install_root(data_dir, paths, dev_mode, Some(install_root)).await?;
     // systemd watchdog integration is intentionally dependency-free. The
     // notification socket is absent outside systemd, in which case this is a
     // cheap no-op.

@@ -2,7 +2,6 @@ use anyhow::{bail, Context, Result};
 use base64::Engine;
 use clap::{Parser, Subcommand};
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use octavia_config::{CommitInfo, ConfigDocument, ConfigStore};
 use octavia_plugin_host::sign_plugin_dir;
 use rand::RngCore;
 use std::{
@@ -118,10 +117,24 @@ fn build_target(root: &Path, target: &str) -> Result<()> {
     let mut c = Command::new(tool);
     c.current_dir(root)
         .args(["build", "--release", "--target", target]);
+    if target.contains("linux-musl") {
+        let cc_var = format!("CC_{}", target.replace('-', "_"));
+        if std::env::var_os(&cc_var).is_none() {
+            if which("musl-gcc") {
+                c.env(&cc_var, "musl-gcc");
+            } else {
+                bail!(
+                    "target {target} requires musl-gcc. Install musl-tools or set {cc_var} explicitly"
+                )
+            }
+        }
+    }
     run(c, &format!("Rust build for {target}"))
 }
 fn signing_key(root: &Path) -> Result<(String, SigningKey)> {
-    let path = std::env::var_os("OCTAVIA_SIGNING_KEY")
+    let configured_path = std::env::var_os("OCTAVIA_SIGNING_KEY");
+    let uses_development_key = configured_path.is_none();
+    let path = configured_path
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/dev-signing.key"));
     let (id, bytes) = if path.exists() {
@@ -140,12 +153,14 @@ fn signing_key(root: &Path) -> Result<(String, SigningKey)> {
                 base64::engine::general_purpose::STANDARD.encode(bytes)
             ),
         )?;
-        eprintln!(
-            "warning: generated development signing key at {}",
-            path.display()
-        );
         ("dev".to_owned(), bytes)
     };
+    if uses_development_key {
+        eprintln!(
+            "warning: using development signing key at {}",
+            path.display()
+        );
+    }
     Ok((id, SigningKey::from_bytes(&bytes)))
 }
 fn stage_plugin(
@@ -175,8 +190,15 @@ fn stage_plugin(
     sign_plugin_dir(&dir, key_id, key)?;
     Ok(())
 }
-fn default_config() -> &'static str {
-    "version: 1\nnode:\n  id: octavia\nchannels:\n  - id: machine\n    driver: octavia.driver.host\n    devices:\n      - id: host\n        scanGroups:\n          normal: 5s\n        points:\n          - id: cpu_usage\n            name: cpu.usage\n            address: cpu.usage\n            type: float\n            scan: normal\nstorage:\n  - id: sqlite\n    plugin: octavia.storage.sqlite\n"
+fn default_config(target: &str) -> String {
+    let disk_address = if target.contains("windows") {
+        r"disk.C:\.usage"
+    } else {
+        "disk./.usage"
+    };
+    format!(
+        "version: 1\nnode:\n  id: octavia\nchannels:\n  - id: machine\n    driver: octavia.driver.host\n    devices:\n      - id: host\n        scanGroups:\n          normal: 5s\n        points:\n          - id: cpu_usage\n            name: CPU usage\n            address: cpu.usage\n            type: float\n            unit: percent\n            scan: normal\n          - id: cpu_load1\n            name: CPU load (1 minute)\n            address: cpu.load1\n            type: float\n            unit: load\n            scan: normal\n          - id: cpu_load5\n            name: CPU load (5 minutes)\n            address: cpu.load5\n            type: float\n            unit: load\n            scan: normal\n          - id: cpu_load15\n            name: CPU load (15 minutes)\n            address: cpu.load15\n            type: float\n            unit: load\n            scan: normal\n          - id: mem_total\n            name: Memory total\n            address: mem.total\n            type: int64\n            unit: bytes\n            scan: normal\n          - id: mem_used\n            name: Memory used\n            address: mem.used\n            type: int64\n            unit: bytes\n            scan: normal\n          - id: mem_usage\n            name: Memory usage\n            address: mem.usage\n            type: float\n            unit: percent\n            scan: normal\n          - id: swap_total\n            name: Swap total\n            address: swap.total\n            type: int64\n            unit: bytes\n            scan: normal\n          - id: swap_used\n            name: Swap used\n            address: swap.used\n            type: int64\n            unit: bytes\n            scan: normal\n          - id: swap_usage\n            name: Swap usage\n            address: swap.usage\n            type: float\n            unit: percent\n            scan: normal\n          - id: uptime\n            name: System uptime\n            address: uptime\n            type: int64\n            unit: seconds\n            scan: normal\n          - id: process_count\n            name: Process count\n            address: process.count\n            type: int64\n            unit: count\n            scan: normal\n          - id: disk_root_usage\n            name: Root filesystem usage\n            address: '{disk_address}'\n            type: float\n            unit: percent\n            scan: normal\nstorage:\n  - id: sqlite\n    plugin: octavia.storage.sqlite\n"
+    )
 }
 fn archive(staging: &Path, output: &Path, windows: bool) -> Result<()> {
     let parent = staging.parent().context("staging parent")?;
@@ -209,6 +231,57 @@ fn archive(staging: &Path, output: &Path, windows: bool) -> Result<()> {
         ]);
         run(c, "tar archive")
     }
+}
+fn validate_archive_layout(staging: &Path, target: &str) -> Result<()> {
+    let suffix = exe_suffix(target);
+    for path in [
+        "config/default.yaml",
+        "trust/dev.pub",
+        "LICENSE",
+        "README.md",
+    ] {
+        anyhow::ensure!(staging.join(path).is_file(), "archive is missing {path}");
+    }
+    for binary in ["octavia-engine", "octavia"] {
+        let path = format!("bin/{binary}{suffix}");
+        anyhow::ensure!(staging.join(&path).is_file(), "archive is missing {path}");
+    }
+    if target.contains("linux") {
+        anyhow::ensure!(
+            staging.join("systemd/octavia.service").is_file(),
+            "archive is missing systemd/octavia.service"
+        );
+    }
+    let plugins = staging.join("plugins");
+    let mut count = 0;
+    for id_entry in fs::read_dir(&plugins)? {
+        let id_dir = id_entry?.path();
+        for version_entry in fs::read_dir(id_dir)? {
+            let version_dir = version_entry?.path();
+            anyhow::ensure!(
+                version_dir.join("plugin.json").is_file()
+                    && version_dir.join("plugin.sig").is_file(),
+                "plugin is missing manifest or signature: {}",
+                version_dir.display()
+            );
+            anyhow::ensure!(
+                fs::read_dir(&version_dir)?.any(|entry| {
+                    entry.ok().is_some_and(|entry| {
+                        entry.file_name() != "plugin.json" && entry.file_name() != "plugin.sig"
+                    })
+                }),
+                "plugin has no entry: {}",
+                version_dir.display()
+            );
+            count += 1;
+        }
+    }
+    anyhow::ensure!(
+        count == DRIVERS.len() + PROCESSORS.len(),
+        "archive contains {count} plugins, expected {}",
+        DRIVERS.len() + PROCESSORS.len()
+    );
+    Ok(())
 }
 fn package(target: &str, out: &Path) -> Result<()> {
     let root = repo_root()?;
@@ -280,7 +353,7 @@ fn package(target: &str, out: &Path) -> Result<()> {
         sign_plugin_dir(&dir, &key_id, &key)?;
     }
     fs::create_dir_all(staging.join("config"))?;
-    fs::write(staging.join("config/default.yaml"), default_config())?;
+    fs::write(staging.join("config/default.yaml"), default_config(target))?;
     if target.contains("linux") {
         fs::create_dir_all(staging.join("systemd"))?;
         fs::write(
@@ -300,6 +373,7 @@ fn package(target: &str, out: &Path) -> Result<()> {
     )?;
     fs::write(staging.join("LICENSE"), include_str!("../../LICENSE"))?;
     fs::write(staging.join("README.md"), readme(target))?;
+    validate_archive_layout(&staging, target)?;
     fs::create_dir_all(out)?;
     let output = out.join(format!(
         "octavia-{}-{target}.{}",
@@ -315,7 +389,7 @@ fn package(target: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 fn readme(target: &str) -> String {
-    format!("# Octavia\n\nInstall the unpacked directory and run `bin/octavia service install --install-dir $PWD/bin` on Linux. The engine discovers plugins in `plugins/` next to its executable and trusts `trust/dev.pub` for this development package. Copy `config/default.yaml` into the data directory configuration on first setup. The first start creates `admin.token` in `/var/lib/octavia` (Windows uses `%ProgramData%\\Octavia`). Use `bin/octavia --token \"$(cat /var/lib/octavia/admin.token)\" status --json` to check health.\n\nThis package contains the development signing key trust anchor. Replace it with an official trust key for production. Target: {target}.\n")
+    format!("# Octavia\n\nUnpack this archive to `/opt/octavia` on Linux, then install and start the service with `sudo /opt/octavia/bin/octavia service install --install-dir /opt/octavia/bin`. The Windows equivalent is to unpack to `C:\\Program Files\\Octavia` and run `octavia.exe service install --install-dir \"C:\\Program Files\\Octavia\\bin\"` as Administrator.\n\nOn first start, Octavia creates the data directory (`/var/lib/octavia` on Linux or `%ProgramData%\\Octavia` on Windows), writes `admin.token` there, and applies `config/default.yaml` as configuration version 1. Existing configuration is preserved. Plugins are loaded from the installed `plugins` directory and trust keys from the installed `trust` directory and the data directory's `trust` directory.\n\nThis archive uses a development signing key. Replace the `.pub` file in the installed `trust` directory with an official public key before production use. Target: {target}.\n")
 }
 fn package_dotnet(rid: &str, out: &Path) -> Result<()> {
     if !which("dotnet") {
@@ -424,16 +498,6 @@ fn smoke(archive: &Path) -> Result<()> {
     let data = temp.path().join("data");
     fs::create_dir_all(data.join("trust"))?;
     fs::copy(root.join("trust/dev.pub"), data.join("trust/dev.pub"))?;
-    let doc: ConfigDocument = serde_norway::from_str(default_config())?;
-    let mut store = ConfigStore::open(&data.join("config"))?;
-    store.commit(
-        doc,
-        None,
-        CommitInfo {
-            author: "smoke".into(),
-            message: "default".into(),
-        },
-    )?;
     let engine = root.join("bin").join(if cfg!(windows) {
         "octavia-engine.exe"
     } else {
@@ -447,8 +511,6 @@ fn smoke(archive: &Path) -> Result<()> {
     let mut child = Command::new(&engine)
         .args(["run", "--data-dir"])
         .arg(&data)
-        .args(["--plugins-dir"])
-        .arg(root.join("plugins"))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -470,11 +532,29 @@ fn smoke(archive: &Path) -> Result<()> {
         devices.contains("host") && devices.contains("Online"),
         "host device did not become Online: {devices}"
     );
+    let config = cli_call(&cli, &data, &token, &["config", "get"])?;
+    let config_json: serde_json::Value = serde_json::from_str(&config)?;
+    anyhow::ensure!(
+        config_json["version"] == 1
+            && config_json["doc"]["version"] == 1
+            && config_json["doc"]["node"]["id"] == "octavia"
+            && config_json["doc"]["channels"][0]["devices"][0]["points"]
+                .as_array()
+                .is_some_and(|points| points.iter().any(|p| p["address"] == "cpu.usage")),
+        "packaged default configuration was not applied as version 1: {config}"
+    );
     let point = cli_call(&cli, &data, &token, &["point", "read", "cpu_usage"])?;
     let point_json: serde_json::Value = serde_json::from_str(&point)?;
     let sample = &point_json["cpu_usage"];
+    let quality_bits = sample["quality"]
+        .as_u64()
+        .context("CPU point has no numeric quality")?;
+    let quality = octavia_sdk::Quality::try_from(octavia_sdk::proto::common::Quality {
+        bits: quality_bits as u32,
+    })
+    .context("CPU point has an invalid quality code")?;
     anyhow::ensure!(
-        sample["value"].is_number() && sample["quality"].as_u64().is_some_and(|q| q != 0),
+        sample["value"].is_number() && quality.is_good(),
         "CPU point was not Good: {point}"
     );
     let plugins = cli_call(&cli, &data, &token, &["plugin", "list"])?;
@@ -501,7 +581,7 @@ fn smoke(archive: &Path) -> Result<()> {
         "packaged plugins missing or rejected: {plugins}"
     );
     terminate(&mut child)?;
-    println!("smoke passed: status healthy, host Online, cpu_usage Good, signed plugins discovered, clean shutdown");
+    println!("smoke passed: status healthy, host Online, cpu_usage Good, config version 1 from packaged default, 17 signed plugins discovered, clean shutdown");
     Ok(())
 }
 fn wait_token(data: &Path, child: &mut Child) -> Result<String> {
@@ -545,9 +625,11 @@ fn terminate(child: &mut Child) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use octavia_config::ConfigDocument;
     #[test]
     fn default_config_is_valid() -> Result<()> {
-        let doc: ConfigDocument = serde_norway::from_str(default_config())?;
+        let doc: ConfigDocument =
+            serde_norway::from_str(&default_config("x86_64-unknown-linux-gnu"))?;
         struct DefaultCatalog;
         impl octavia_config::PluginCatalog for DefaultCatalog {
             fn params_schema(
@@ -566,10 +648,35 @@ mod tests {
                 if driver != "octavia.driver.host" {
                     return Err("unexpected driver".into());
                 }
-                if address != "cpu.usage" {
+                if !matches!(
+                    address,
+                    "cpu.usage"
+                        | "cpu.load1"
+                        | "cpu.load5"
+                        | "cpu.load15"
+                        | "mem.total"
+                        | "mem.used"
+                        | "mem.usage"
+                        | "swap.total"
+                        | "swap.used"
+                        | "swap.usage"
+                        | "uptime"
+                        | "process.count"
+                        | "disk./.usage"
+                ) {
                     return Err("unexpected address".into());
                 }
-                if data_type != "float" {
+                let expected_type = matches!(
+                    address,
+                    "cpu.usage"
+                        | "cpu.load1"
+                        | "cpu.load5"
+                        | "cpu.load15"
+                        | "mem.usage"
+                        | "swap.usage"
+                        | "disk./.usage"
+                );
+                if (data_type == "float") != expected_type {
                     return Err("unexpected type".into());
                 }
                 Ok(())
@@ -582,5 +689,34 @@ mod tests {
     #[test]
     fn archive_name_has_target() {
         assert!(format!("octavia-{}-x.tar.gz", version()).contains("-x."));
+    }
+
+    #[test]
+    fn archive_layout_has_required_entries() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let staging = temp.path();
+        for path in [
+            "bin/octavia-engine",
+            "bin/octavia",
+            "config/default.yaml",
+            "systemd/octavia.service",
+            "trust/dev.pub",
+            "LICENSE",
+            "README.md",
+        ] {
+            let path = staging.join(path);
+            fs::create_dir_all(path.parent().context("test parent")?)?;
+            fs::write(path, "test")?;
+        }
+        for index in 0..(DRIVERS.len() + PROCESSORS.len()) {
+            let plugin = staging
+                .join("plugins")
+                .join(format!("plugin-{index}/0.1.0"));
+            fs::create_dir_all(&plugin)?;
+            fs::write(plugin.join("plugin.json"), "{}")?;
+            fs::write(plugin.join("plugin.sig"), "sig")?;
+            fs::write(plugin.join("entry"), "entry")?;
+        }
+        validate_archive_layout(staging, "x86_64-unknown-linux-gnu")
     }
 }
