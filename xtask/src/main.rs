@@ -389,7 +389,7 @@ fn package(target: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 fn readme(target: &str) -> String {
-    format!("# Octavia\n\nUnpack this archive to `/opt/octavia` on Linux, then install and start the service with `sudo /opt/octavia/bin/octavia service install --install-dir /opt/octavia/bin`. The Windows equivalent is to unpack to `C:\\Program Files\\Octavia` and run `octavia.exe service install --install-dir \"C:\\Program Files\\Octavia\\bin\"` as Administrator.\n\nOn first start, Octavia creates the data directory (`/var/lib/octavia` on Linux or `%ProgramData%\\Octavia` on Windows), writes `admin.token` there, and applies `config/default.yaml` as configuration version 1. Existing configuration is preserved. Plugins are loaded from the installed `plugins` directory and trust keys from the installed `trust` directory and the data directory's `trust` directory.\n\nThis archive uses a development signing key. Replace the `.pub` file in the installed `trust` directory with an official public key before production use. Target: {target}.\n")
+    format!("# Octavia\n\nUnpack this archive to `/opt/octavia` on Linux, then install and start the service with `sudo /opt/octavia/bin/octavia service install --install-dir /opt/octavia/bin`. On Windows, unpack to `C:\\Program Files\\Octavia` and run `\"C:\\Program Files\\Octavia\\bin\\octavia.exe\" service install --install-dir \"C:\\Program Files\\Octavia\\bin\"` as Administrator.\n\nOn first start, Octavia creates `/var/lib/octavia` on Linux or `%ProgramData%\\Octavia` on Windows, writes `admin.token` there, and applies the installed `config/default.yaml` as configuration version 1. Existing configuration is preserved. Plugins are loaded from the installed `plugins` directory. Trust keys are loaded from the installed `trust` directory and the data directory's `trust` directory.\n\nThis archive uses a development signing key. Replace the `.pub` file in the installed `trust` directory with an official public key before production use. Target: {target}.\n")
 }
 fn package_dotnet(rid: &str, out: &Path) -> Result<()> {
     if !which("dotnet") {
@@ -496,8 +496,6 @@ fn smoke(archive: &Path) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = unpack(archive, temp.path())?;
     let data = temp.path().join("data");
-    fs::create_dir_all(data.join("trust"))?;
-    fs::copy(root.join("trust/dev.pub"), data.join("trust/dev.pub"))?;
     let engine = root.join("bin").join(if cfg!(windows) {
         "octavia-engine.exe"
     } else {
@@ -520,7 +518,10 @@ fn smoke(archive: &Path) -> Result<()> {
     while Instant::now() < deadline {
         if let Ok(status) = cli_call(&cli, &data, &token, &["status"]) {
             let status: serde_json::Value = serde_json::from_str(&status)?;
-            anyhow::ensure!(status.is_object(), "status did not return JSON object");
+            anyhow::ensure!(
+                status["engine"].is_object() && status["stats"].is_object(),
+                "status is not healthy: {status}"
+            );
             devices = cli_call(&cli, &data, &token, &["device", "list"]).unwrap_or_default();
             if devices.contains("host") && devices.contains("Online") {
                 break;
@@ -575,6 +576,7 @@ fn smoke(archive: &Path) -> Result<()> {
     }
     anyhow::ensure!(
         installed.len() == expected_ids.len()
+            && installed.len() == 17
             && expected_ids
                 .iter()
                 .all(|id| { installed.iter().any(|p| p["id"].as_str() == Some(id)) }),

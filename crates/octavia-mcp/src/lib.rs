@@ -50,13 +50,14 @@ impl Engine {
     ) -> Result<Self> {
         let auth = Auth::open(dir.clone()).await?;
         let path = dir.join("config");
+        let data_trust = dir.join("trust");
         let (doc, catalog) = spawn_blocking(move || -> Result<_> {
             let mut dirs = plugins.into_iter();
             let first = dirs.next().context("missing plugins directory")?;
-            let extra_trust = install_root
-                .as_ref()
-                .map(|root| vec![root.join("trust")])
-                .unwrap_or_default();
+            let mut extra_trust = vec![data_trust];
+            if let Some(root) = install_root.as_ref() {
+                extra_trust.push(root.join("trust"));
+            }
             let mut catalog = PluginCatalog::scan_with_trust_dirs(&first, dev, &extra_trust);
             for p in dirs {
                 catalog
