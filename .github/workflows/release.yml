@@ -1,16 +1,20 @@
 name: release
+
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-  pull_request:
-    paths: ['Cargo.toml','Cargo.lock','crates/**','drivers/**','storage/**','sinks/**','processors/**','xtask/**','Dockerfile']
+
 permissions:
   contents: write
   packages: write
+
 jobs:
   package:
+    env:
+      SIGNING_KEY: ${{ secrets.OCTAVIA_SIGNING_KEY }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
@@ -24,45 +28,134 @@ jobs:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    if: github.event_name != 'pull_request' || matrix.target == 'x86_64-unknown-linux-gnu'
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Select repository Rust toolchain
+        run: rustup show active-toolchain
+      - name: Add target
+        run: rustup target add ${{ matrix.target }} wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
+      - name: Configure release signing key on Linux
+        if: runner.os == 'Linux' && env.SIGNING_KEY != ''
+        run: |
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/octavia-signing.key"
+          echo "OCTAVIA_SIGNING_KEY=$RUNNER_TEMP/octavia-signing.key" >> "$GITHUB_ENV"
+      - name: Configure release signing key on Windows
+        if: runner.os == 'Windows' && env.SIGNING_KEY != ''
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'octavia-signing.key'), $env:SIGNING_KEY)
+          "OCTAVIA_SIGNING_KEY=$(Join-Path $env:RUNNER_TEMP 'octavia-signing.key')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build package
         run: cargo xtask package --target ${{ matrix.target }}
-      - name: Smoke test
+      - name: Smoke test package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem target/package -Filter "octavia-*-${{ matrix.target }}.*" | Select-Object -First 1
+          if (-not $archive) { throw "package archive not found" }
+          cargo xtask smoke $archive.FullName
+      - name: Smoke test package (Unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: cargo xtask smoke target/package/*${{ matrix.target }}* || true
+        run: |
+          archive=$(find target/package -maxdepth 1 -type f -name 'octavia-*-${{ matrix.target }}.*' | head -n 1)
+          test -n "$archive"
+          cargo xtask smoke "$archive"
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.target }}
-          path: target/package/*
-      - name: Upload release asset
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+          path: target/package/octavia-*-${{ matrix.target }}.*
+
+  package-dotnet:
+    env:
+      SIGNING_KEY: ${{ secrets.OCTAVIA_SIGNING_KEY }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+          - os: windows-2025
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          files: target/package/*
+          dotnet-version: 10.0.x
+      - name: Select repository Rust toolchain
+        run: rustup show active-toolchain
+      - name: Configure release signing key on Linux
+        if: runner.os == 'Linux' && env.SIGNING_KEY != ''
+        run: |
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/octavia-signing.key"
+          echo "OCTAVIA_SIGNING_KEY=$RUNNER_TEMP/octavia-signing.key" >> "$GITHUB_ENV"
+      - name: Configure release signing key on Windows
+        if: runner.os == 'Windows' && env.SIGNING_KEY != ''
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'octavia-signing.key'), $env:SIGNING_KEY)
+          "OCTAVIA_SIGNING_KEY=$(Join-Path $env:RUNNER_TEMP 'octavia-signing.key')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: cargo xtask package-dotnet --rid ${{ matrix.rid }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-dotnet-${{ matrix.rid }}
+          path: target/package/octavia-dotnet-host-*-${{ matrix.rid }}.*
+
+  release-assets:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [package, package-dotnet]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
 
   docker:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      - name: Build amd64 image for M10-04
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: octavia:m10-04
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run M10-04 Docker persistence test
+        run: cargo xtask docker-test octavia:m10-04
       - uses: docker/login-action@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: metadata
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/octavia
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ startsWith(github.ref, 'refs/tags/') }}
-          tags: ghcr.io/${{ github.repository_owner }}/octavia:latest
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

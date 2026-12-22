@@ -1,0 +1,5 @@
+target/
+poc/
+processors/target/
+.git/
+.gitignore

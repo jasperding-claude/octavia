@@ -55,12 +55,17 @@ enum CommandKind {
     Smoke {
         archive: PathBuf,
     },
+    /// Exercise volume persistence by recreating a running Docker container.
+    DockerTest {
+        image: String,
+    },
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
         CommandKind::Package { target, out } => package(&target, &out),
         CommandKind::PackageDotnet { rid, out } => package_dotnet(&rid, &out),
         CommandKind::Smoke { archive } => smoke(&archive),
+        CommandKind::DockerTest { image } => docker_test(&image),
     }
 }
 fn repo_root() -> Result<PathBuf> {
@@ -213,13 +218,23 @@ fn archive(staging: &Path, output: &Path, windows: bool) -> Result<()> {
         .to_str()
         .context("staging name")?;
     if windows {
-        if !which("zip") {
+        if which("zip") {
+            let mut c = Command::new("zip");
+            c.current_dir(parent)
+                .args(["-qr", output.to_str().context("archive path")?, name]);
+            run(c, "zip archive")
+        } else if cfg!(windows) {
+            let source = parent.join(name).to_string_lossy().replace('\'', "''");
+            let destination = output.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "Compress-Archive -Path '{source}' -DestinationPath '{destination}' -Force"
+            );
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+            run(c, "PowerShell zip archive")
+        } else {
             bail!("zip is required to create Windows archives")
         }
-        let mut c = Command::new("zip");
-        c.current_dir(parent)
-            .args(["-qr", output.to_str().context("archive path")?, name]);
-        run(c, "zip archive")
     } else {
         let mut c = Command::new("tar");
         c.args([
@@ -447,7 +462,16 @@ fn package_dotnet(rid: &str, out: &Path) -> Result<()> {
 fn unpack(archive: &Path, dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let is_zip = archive.extension().is_some_and(|e| e == "zip");
-    let c = if is_zip {
+    let c = if is_zip && cfg!(windows) {
+        let archive_path = archive.to_string_lossy().replace('\'', "''");
+        let directory = dir.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Expand-Archive -LiteralPath '{archive_path}' -DestinationPath '{directory}' -Force"
+        );
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        c
+    } else if is_zip {
         let mut c = Command::new("unzip");
         c.args([
             "-q",
@@ -586,6 +610,257 @@ fn smoke(archive: &Path) -> Result<()> {
     println!("smoke passed: status healthy, host Online, cpu_usage Good, config version 1 from packaged default, 17 signed plugins discovered, clean shutdown");
     Ok(())
 }
+
+struct DockerTestCleanup {
+    container: String,
+    volume: String,
+}
+
+impl Drop for DockerTestCleanup {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", &self.container])
+            .status();
+        let _ = Command::new("docker")
+            .args(["volume", "rm", "-f", &self.volume])
+            .status();
+    }
+}
+
+fn docker_output(args: &[&str], what: &str) -> Result<String> {
+    let output = Command::new("docker")
+        .args(args)
+        .output()
+        .with_context(|| format!("failed to start docker {what}"))?;
+    if !output.status.success() {
+        bail!(
+            "docker {what} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn docker_exec(container: &str, args: &[&str]) -> Result<String> {
+    let mut command = Command::new("docker");
+    command.args(["exec", container]).args(args);
+    let output = command.output().context("run docker exec")?;
+    if !output.status.success() {
+        bail!(
+            "docker exec {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn wait_docker_healthy(container: &str) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while Instant::now() < deadline {
+        let status = docker_output(
+            &["inspect", "--format", "{{.State.Health.Status}}", container],
+            "health check",
+        )
+        .unwrap_or_default();
+        if status == "healthy" {
+            return Ok(());
+        }
+        if status == "unhealthy" {
+            bail!("Docker container {container} became unhealthy")
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    bail!("timed out waiting for Docker container {container} to become healthy")
+}
+
+fn docker_cli(container: &str, args: &[&str]) -> Result<String> {
+    let mut command = vec![
+        "/opt/octavia/bin/octavia",
+        "--data-dir",
+        "/var/lib/octavia",
+        "--url",
+        "https://127.0.0.1:7420/mcp",
+        "--insecure",
+        "--json",
+    ];
+    command.extend_from_slice(args);
+    docker_exec(container, &command)
+}
+
+fn docker_test(image: &str) -> Result<()> {
+    anyhow::ensure!(which("docker"), "docker is required for xtask docker-test");
+    let suffix = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .context("system clock is before Unix epoch")?
+            .as_nanos()
+    );
+    let container = format!("octavia-m10-04-{suffix}");
+    let volume = format!("octavia-m10-04-data-{suffix}");
+    let cleanup = DockerTestCleanup {
+        container: container.clone(),
+        volume: volume.clone(),
+    };
+    docker_output(&["volume", "create", &volume], "volume create")?;
+    docker_output(
+        &[
+            "run",
+            "-d",
+            "--name",
+            &container,
+            "-v",
+            &format!("{volume}:/var/lib/octavia"),
+            image,
+        ],
+        "container start",
+    )?;
+    wait_docker_healthy(&container)?;
+
+    let temp = tempfile::tempdir()?;
+    let config_path = temp.path().join("simulator.yaml");
+    fs::write(
+        &config_path,
+        r#"version: 1
+node:
+  id: docker-m10-04
+channels:
+  - id: simulator
+    driver: octavia.driver.simulator
+    devices:
+      - id: persistence
+        scanGroups:
+          fast: 200ms
+        points:
+          - id: persistence_value
+            name: Persistence value
+            address: const(v=42)
+            type: float
+            unit: count
+            scan: fast
+storage:
+  - id: sqlite
+    plugin: octavia.storage.sqlite
+"#,
+    )?;
+    docker_output(
+        &[
+            "cp",
+            config_path
+                .to_str()
+                .context("temporary configuration path")?,
+            &format!("{container}:/tmp/m10-04.yaml"),
+        ],
+        "copy configuration",
+    )?;
+    docker_cli(
+        &container,
+        &["config", "apply", "--file", "/tmp/m10-04.yaml"],
+    )?;
+
+    let config: serde_json::Value =
+        serde_json::from_str(&docker_cli(&container, &["config", "get"])?)?;
+    let version = config["version"]
+        .as_u64()
+        .context("config version is missing")?;
+    anyhow::ensure!(
+        version >= 2,
+        "simulator configuration was not applied: {config}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut history = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        if let Ok(result) = docker_cli(
+            &container,
+            &[
+                "history",
+                "persistence_value",
+                "--from",
+                "-10s",
+                "--to",
+                "now",
+            ],
+        ) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&result) {
+                if value.as_array().is_some_and(|rows| !rows.is_empty()) {
+                    history = value;
+                    break;
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    anyhow::ensure!(
+        history.as_array().is_some_and(|rows| !rows.is_empty()),
+        "no history was stored before restart"
+    );
+    let recorded_sample = history
+        .as_array()
+        .and_then(|rows| rows.first())
+        .cloned()
+        .context("history query returned no first sample")?;
+
+    docker_output(&["rm", "-f", &container], "first container removal")?;
+    docker_output(
+        &[
+            "run",
+            "-d",
+            "--name",
+            &container,
+            "-v",
+            &format!("{volume}:/var/lib/octavia"),
+            image,
+        ],
+        "second container start",
+    )?;
+    wait_docker_healthy(&container)?;
+    let restored: serde_json::Value =
+        serde_json::from_str(&docker_cli(&container, &["config", "get"])?)?;
+    anyhow::ensure!(
+        restored["version"].as_u64() == Some(version),
+        "config version changed across restart: {restored}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut restored_history = serde_json::Value::Null;
+    while Instant::now() < deadline {
+        if let Ok(result) = docker_cli(
+            &container,
+            &[
+                "history",
+                "persistence_value",
+                "--from",
+                "-1h",
+                "--to",
+                "now",
+            ],
+        ) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&result) {
+                if value.as_array().is_some_and(|rows| !rows.is_empty()) {
+                    restored_history = value;
+                    break;
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    anyhow::ensure!(
+        restored_history
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "history was lost across restart"
+    );
+    anyhow::ensure!(
+        restored_history
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row == &recorded_sample)),
+        "the recorded history sample was not queryable after restart"
+    );
+    drop(cleanup);
+    println!("M10-04 passed: config version {version} and simulator history survived container recreation");
+    Ok(())
+}
 fn wait_token(data: &Path, child: &mut Child) -> Result<String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     let token = data.join("admin.token");
@@ -691,6 +966,16 @@ mod tests {
     #[test]
     fn archive_name_has_target() {
         assert!(format!("octavia-{}-x.tar.gz", version()).contains("-x."));
+    }
+
+    #[test]
+    fn ac_m10_04_docker_test_command_accepts_image() {
+        let parsed = Cli::try_parse_from(["xtask", "docker-test", "octavia:test"])
+            .expect("docker-test command should parse");
+        assert!(matches!(
+            parsed.command,
+            CommandKind::DockerTest { image } if image == "octavia:test"
+        ));
     }
 
     #[test]
