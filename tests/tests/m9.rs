@@ -67,63 +67,82 @@ async fn free_addr() -> std::net::SocketAddr {
         .local_addr()
         .unwrap()
 }
-async fn ready(addr: std::net::SocketAddr) {
-    timeout(Duration::from_secs(15), async {
-        while tokio::net::TcpStream::connect(addr).await.is_err() {
-            sleep(Duration::from_millis(30)).await
-        }
-    })
-    .await
-    .unwrap()
-}
 async fn broker(
-    addr: std::net::SocketAddr,
+    preferred: Option<std::net::SocketAddr>,
     tls: Option<rumqttd::TlsConfig>,
 ) -> (
+    std::net::SocketAddr,
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 ) {
     use rumqttd::*;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let job = tokio::task::spawn_blocking(move || {
-        let router = Router::new(
-            0,
-            RouterConfig {
-                max_connections: 32,
-                max_outgoing_packet_count: 100,
-                max_segment_size: 10240,
-                max_segment_count: 10,
-                ..Default::default()
-            },
-        );
-        let mut server = Server::new(
-            ServerSettings {
-                name: "m9".into(),
-                listen: addr,
-                tls,
-                next_connection_delay_ms: 0,
-                connections: ConnectionSettings {
-                    connection_timeout_ms: 1000,
-                    max_payload_size: 4096,
-                    max_inflight_count: 32,
-                    dynamic_filters: true,
-                    auth: None,
-                    external_auth: None,
+    loop {
+        let addr = match preferred {
+            Some(addr) => addr,
+            None => free_addr().await,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (failed_tx, failed_rx) = tokio::sync::oneshot::channel();
+        let server_tls = tls.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let router = Router::new(
+                0,
+                RouterConfig {
+                    max_connections: 32,
+                    max_outgoing_packet_count: 100,
+                    max_segment_size: 10240,
+                    max_segment_count: 10,
+                    ..Default::default()
                 },
-            },
-            router.spawn(),
-            protocol::v4::V4,
-        );
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                tokio::select! {_=rx=>{},r=server.start(LinkType::Remote)=>panic!("{r:?}")}
-            })
-    });
-    ready(addr).await;
-    (tx, job)
+            );
+            let mut server = Server::new(
+                ServerSettings {
+                    name: "m9".into(),
+                    listen: addr,
+                    tls: server_tls,
+                    next_connection_delay_ms: 0,
+                    connections: ConnectionSettings {
+                        connection_timeout_ms: 1000,
+                        max_payload_size: 4096,
+                        max_inflight_count: 32,
+                        dynamic_filters: true,
+                        auth: None,
+                        external_auth: None,
+                    },
+                },
+                router.spawn(),
+                protocol::v4::V4,
+            );
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    tokio::select! {
+                        _ = rx => {},
+                        result = server.start(LinkType::Remote) => {
+                            let _ = failed_tx.send(result.map_err(|error| format!("{error:?}")));
+                        }
+                    }
+                })
+        });
+        tokio::select! {
+            result = timeout(Duration::from_secs(15), async {
+                while tokio::net::TcpStream::connect(addr).await.is_err() {
+                    sleep(Duration::from_millis(30)).await;
+                }
+            }) => {
+                result.unwrap();
+                return (addr, tx, job);
+            }
+            result = failed_rx => {
+                let _ = job.await;
+                if preferred.is_some() {
+                    panic!("broker failed to bind {addr}: {result:?}");
+                }
+            }
+        }
+    }
 }
 use rumqttc::{AsyncClient, Event, EventLoop, MqttOptions, Packet, Publish, QoS};
 use std::net::SocketAddr;
@@ -185,8 +204,7 @@ impl Reader {
 #[tokio::test]
 async fn ac_m9_01() {
     let tmp = setup(false).await;
-    let addr = free_addr().await;
-    let _server = broker(addr, None).await;
+    let (addr, _stop, _job) = broker(None, None).await;
     let mut reader = subscribe(addr).await;
     let mut d = doc(addr);
     d["channels"][0]["devices"][0]["params"] = json!({"faults":[{"type":"invalid","value":"nan"}]});
@@ -218,8 +236,7 @@ async fn engine_child() {
 #[tokio::test]
 async fn ac_m9_02() {
     let tmp = setup(false).await;
-    let addr = free_addr().await;
-    let _server = broker(addr, None).await;
+    let (addr, _stop, _job) = broker(None, None).await;
     let mut reader = subscribe_qos(addr, QoS::AtMostOnce).await;
     let mut d = doc(addr);
     let p = &mut d["sinks"][0]["params"];
@@ -246,8 +263,7 @@ async fn ac_m9_02() {
 }
 async fn recovery(seconds: u64) {
     let tmp = setup(false).await;
-    let addr = free_addr().await;
-    let (stop, job) = broker(addr, None).await;
+    let (addr, stop, job) = broker(None, None).await;
     let mut reader = subscribe(addr).await;
     let core = start(tmp.path(), doc(addr)).await;
     reader.get("d/p").await;
@@ -273,7 +289,8 @@ async fn recovery(seconds: u64) {
         expected.push(s.source_ts)
     }
     assert!(expected.len() >= seconds as usize - 1);
-    let _server = broker(addr, None).await;
+    let (replay_addr, _stop, _job) = broker(Some(addr), None).await;
+    assert_eq!(replay_addr, addr);
     let mut reader = subscribe(addr).await;
     let mut received = vec![];
     for _ in &expected {
@@ -306,8 +323,7 @@ async fn ac_m9_04() {
 #[tokio::test]
 async fn ac_m9_05() {
     let tmp = setup(true).await;
-    let addr = free_addr().await;
-    let _server = broker(addr, None).await;
+    let (addr, _stop, _job) = broker(None, None).await;
     let mut reader = subscribe(addr).await;
     let mut d = doc(addr);
     let dev = &mut d["channels"][0]["devices"][0];
@@ -341,7 +357,6 @@ async fn tls(mosquitto: bool) {
     }
     let tmp = setup(false).await;
     let root = tmp.path();
-    let addr = free_addr().await;
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params
@@ -364,38 +379,58 @@ async fn tls(mosquitto: bool) {
             .unwrap();
     }
     let mut child = None;
-    let _server = if mosquitto {
-        let cfg = root.join("mosquitto.conf");
+    let (addr, _server) = if mosquitto {
         let user = if std::env::var("USER").as_deref() == Ok("root") {
             "user root\n"
         } else {
             ""
         };
-        fs::write(&cfg,format!("{user}listener {} 127.0.0.1\nallow_anonymous true\nrequire_certificate true\ncafile ca.pem\ncertfile server.pem\nkeyfile server.key\n",addr.port())).await.unwrap();
-        child = Some(
-            tokio::process::Command::new("mosquitto")
+        let mut listening_addr = None;
+        for _ in 0..5 {
+            let addr = free_addr().await;
+            let cfg = root.join("mosquitto.conf");
+            fs::write(&cfg,format!("{user}listener {} 127.0.0.1\nallow_anonymous true\nrequire_certificate true\ncafile ca.pem\ncertfile server.pem\nkeyfile server.key\n",addr.port())).await.unwrap();
+            let mut process = tokio::process::Command::new("mosquitto")
                 .current_dir(root)
                 .arg("-c")
                 .arg(cfg)
                 .kill_on_drop(true)
                 .spawn()
-                .unwrap(),
-        );
-        ready(addr).await;
-        None
+                .unwrap();
+            let listening = timeout(Duration::from_secs(15), async {
+                loop {
+                    if process.try_wait().unwrap().is_some() {
+                        return false;
+                    }
+                    if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                        return true;
+                    }
+                    sleep(Duration::from_millis(30)).await;
+                }
+            })
+            .await
+            .unwrap_or(false);
+            if listening {
+                child = Some(process);
+                listening_addr = Some(addr);
+                break;
+            }
+        }
+        let addr = listening_addr
+            .unwrap_or_else(|| panic!("mosquitto did not start listening after several ports"));
+        (addr, None)
     } else {
         let path = |s: &str| root.join(s).to_string_lossy().into_owned();
-        Some(
-            broker(
-                addr,
-                Some(rumqttd::TlsConfig::Rustls {
-                    capath: Some(path("ca.pem")),
-                    certpath: path("server.pem"),
-                    keypath: path("server.key"),
-                }),
-            )
-            .await,
+        let (addr, stop, job) = broker(
+            None,
+            Some(rumqttd::TlsConfig::Rustls {
+                capath: Some(path("ca.pem")),
+                certpath: path("server.pem"),
+                keypath: path("server.key"),
+            }),
         )
+        .await;
+        (addr, Some((stop, job)))
     };
     for valid in [true, false] {
         let mut d = doc(addr);
@@ -441,8 +476,7 @@ async fn ac_m9_03_mosquitto() {
 #[tokio::test]
 async fn ac_m9_02_apply_and_clean_shutdown() {
     let tmp = setup(false).await;
-    let addr = free_addr().await;
-    let _server = broker(addr, None).await;
+    let (addr, _stop, _job) = broker(None, None).await;
     let mut reader = subscribe(addr).await;
     let mut d = doc(addr);
     d["channels"][0]["devices"][0]["points"][0]["storage"] = json!({"mode":"alarm-only"});

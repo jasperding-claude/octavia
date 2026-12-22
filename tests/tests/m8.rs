@@ -379,62 +379,80 @@ async fn free_addr() -> std::net::SocketAddr {
         .local_addr()
         .unwrap()
 }
-async fn ready(addr: std::net::SocketAddr) {
-    timeout(Duration::from_secs(15), async {
-        while tokio::net::TcpStream::connect(addr).await.is_err() {
-            sleep(Duration::from_millis(30)).await
-        }
-    })
-    .await
-    .unwrap()
-}
 async fn broker(
-    addr: std::net::SocketAddr,
+    preferred: Option<std::net::SocketAddr>,
 ) -> (
+    std::net::SocketAddr,
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 ) {
     use rumqttd::*;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let job = tokio::task::spawn_blocking(move || {
-        let router = Router::new(
-            0,
-            RouterConfig {
-                max_connections: 32,
-                max_outgoing_packet_count: 100,
-                max_segment_size: 10240,
-                max_segment_count: 10,
-                ..Default::default()
-            },
-        );
-        let mut server = Server::new(
-            ServerSettings {
-                name: "m8".into(),
-                listen: addr,
-                tls: None,
-                next_connection_delay_ms: 0,
-                connections: ConnectionSettings {
-                    connection_timeout_ms: 1000,
-                    max_payload_size: 4096,
-                    max_inflight_count: 32,
-                    dynamic_filters: true,
-                    auth: None,
-                    external_auth: None,
+    loop {
+        let addr = match preferred {
+            Some(addr) => addr,
+            None => free_addr().await,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (failed_tx, failed_rx) = tokio::sync::oneshot::channel();
+        let job = tokio::task::spawn_blocking(move || {
+            let router = Router::new(
+                0,
+                RouterConfig {
+                    max_connections: 32,
+                    max_outgoing_packet_count: 100,
+                    max_segment_size: 10240,
+                    max_segment_count: 10,
+                    ..Default::default()
                 },
-            },
-            router.spawn(),
-            protocol::v4::V4,
-        );
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                tokio::select! {_=rx=>{},r=server.start(LinkType::Remote)=>panic!("{r:?}")}
-            })
-    });
-    ready(addr).await;
-    (tx, job)
+            );
+            let mut server = Server::new(
+                ServerSettings {
+                    name: "m8".into(),
+                    listen: addr,
+                    tls: None,
+                    next_connection_delay_ms: 0,
+                    connections: ConnectionSettings {
+                        connection_timeout_ms: 1000,
+                        max_payload_size: 4096,
+                        max_inflight_count: 32,
+                        dynamic_filters: true,
+                        auth: None,
+                        external_auth: None,
+                    },
+                },
+                router.spawn(),
+                protocol::v4::V4,
+            );
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    tokio::select! {
+                        _ = rx => {},
+                        result = server.start(LinkType::Remote) => {
+                            let _ = failed_tx.send(result.map_err(|error| format!("{error:?}")));
+                        }
+                    }
+                })
+        });
+        tokio::select! {
+            result = timeout(Duration::from_secs(15), async {
+                while tokio::net::TcpStream::connect(addr).await.is_err() {
+                    sleep(Duration::from_millis(30)).await;
+                }
+            }) => {
+                result.unwrap();
+                return (addr, tx, job);
+            }
+            result = failed_rx => {
+                let _ = job.await;
+                if preferred.is_some() {
+                    panic!("broker failed to bind {addr}: {result:?}");
+                }
+            }
+        }
+    }
 }
 #[tokio::test]
 async fn ac_m8_07() {
@@ -444,7 +462,9 @@ async fn ac_m8_07() {
     let catalog = tokio::task::spawn_blocking(move || PluginCatalog::scan_with_dev_mode(dir, true))
         .await
         .unwrap();
-    let addr = free_addr().await;
+    let (addr, stop, job) = broker(None).await;
+    let mut stop = Some(stop);
+    let mut job = Some(job);
     let points = [
         "a/+#$.temp",
         "b#$.press.values[1]",
@@ -467,7 +487,12 @@ async fn ac_m8_07() {
     .unwrap();
     let latest = |i| core.latest(core.handle(&format!("p{i}")).unwrap());
     for n in 0..2 {
-        let (stop, job) = broker(addr).await;
+        if n > 0 {
+            let (broker_addr, next_stop, next_job) = broker(Some(addr)).await;
+            assert_eq!(broker_addr, addr);
+            stop = Some(next_stop);
+            job = Some(next_job);
+        }
         let (pubsub, mut events) =
             AsyncClient::new(MqttOptions::new("publisher", "127.0.0.1", addr.port()), 32);
         let worker = tokio::spawn(async move { while events.poll().await.is_ok() {} });
@@ -502,8 +527,8 @@ async fn ac_m8_07() {
         })
         .await
         .unwrap();
-        stop.send(()).unwrap();
-        job.await.unwrap();
+        stop.take().unwrap().send(()).unwrap();
+        job.take().unwrap().await.unwrap();
         worker.abort();
         if n == 0 {
             timeout(Duration::from_secs(10), async {
@@ -708,21 +733,38 @@ async fn ac_m8_14() {
         ServiceExt,
     };
     let tmp = package("host").await;
-    let addr = free_addr().await;
-    let _engine = Command::new(bin("octavia-engine").await)
-        .current_dir(tmp.path())
-        .args([
-            "run",
-            "--listen",
-            &addr.to_string(),
-            "--dev-mode",
-            "--data-dir",
-            ".",
-        ])
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    ready(addr).await;
+    let (addr, _engine) = loop {
+        let addr = free_addr().await;
+        let mut engine = Command::new(bin("octavia-engine").await)
+            .current_dir(tmp.path())
+            .args([
+                "run",
+                "--listen",
+                &addr.to_string(),
+                "--dev-mode",
+                "--data-dir",
+                ".",
+            ])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let listening = timeout(Duration::from_secs(15), async {
+            loop {
+                if engine.try_wait().unwrap().is_some() {
+                    return false;
+                }
+                if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                    return true;
+                }
+                sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap_or(false);
+        if listening {
+            break (addr, engine);
+        }
+    };
     let url = format!("http://{addr}/mcp");
     let cli = bin("octavia").await;
     let run = |args: &'static str| {
@@ -973,26 +1015,36 @@ async fn ac_m8_05_opcua_open62541() {
         eprintln!("skip open62541 interop without the Linux fixture");
         return;
     };
-    let addr = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+    let (_addr, url, _server) = loop {
+        let addr = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let url = format!("opc.tcp://{addr}/");
+        let mut server = Command::new(&exe)
+            .arg(&url)
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let ready = timeout(Duration::from_secs(5), async {
+            loop {
+                if server.try_wait().unwrap().is_some() {
+                    return false;
+                }
+                if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                    return true;
+                }
+                sleep(Duration::from_millis(25)).await;
+            }
+        })
         .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let url = format!("opc.tcp://{addr}/");
-    let mut server = Command::new(exe)
-        .arg(&url)
-        .stdout(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    timeout(Duration::from_secs(5), async {
-        while tokio::net::TcpStream::connect(addr).await.is_err() {
-            assert!(server.try_wait().unwrap().is_none());
-            sleep(Duration::from_millis(25)).await;
+        .unwrap_or(false);
+        if ready {
+            break (addr, url, server);
         }
-    })
-    .await
-    .unwrap();
+    };
     let (tmp, s, mut c) = start("opcua").await;
     open(
         &mut c,
