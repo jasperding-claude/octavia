@@ -35,7 +35,7 @@ pub struct SoakArgs {
     #[arg(long, default_value = "soak-gw")]
     pub node: String,
     /// SQLite retention.
-    #[arg(long, default_value = "7d")]
+    #[arg(long, default_value = "1d")]
     pub retention: String,
     /// Store simulated points by sampling at this period instead of storing
     /// every sample (`storage: {mode: sample}`); real PLC and host points are
@@ -270,7 +270,7 @@ mod tests {
             sim_base_port: 15020,
             mqtt: "tcp://192.168.1.20:1883".into(),
             node: "soak-gw".into(),
-            retention: "7d".into(),
+            retention: "1d".into(),
             store_every: None,
             plc_host: None,
             plc_port: 502,
@@ -333,10 +333,7 @@ mod tests {
             (last.id.as_str(), last.address.as_str()),
             ("mb07_r1998", "41999")
         );
-        assert_eq!(
-            doc.storage[0].retention.map(|p| p.0.as_secs()),
-            Some(7 * 86400)
-        );
+        assert_eq!(doc.storage[0].retention.map(|p| p.0.as_secs()), Some(86400));
         Ok(())
     }
 
