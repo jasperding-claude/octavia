@@ -1,0 +1,20 @@
+[package]
+name = "octavia-modbus-sim"
+description = "Modbus TCP device simulator for the phase 1 soak test (runs on a separate machine)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "modbus-sim"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-modbus = { version = "0.17", default-features = false, features = ["tcp-server"] }

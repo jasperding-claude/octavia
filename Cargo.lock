@@ -3033,6 +3033,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "octavia-modbus-sim"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tokio",
+ "tokio-modbus",
+]
+
+[[package]]
 name = "octavia-plugin-host"
 version = "0.1.0"
 dependencies = [

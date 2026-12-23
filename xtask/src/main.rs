@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use clap::{Parser, Subcommand};
+mod soak;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use octavia_plugin_host::sign_plugin_dir;
 use rand::RngCore;
@@ -59,6 +60,8 @@ enum CommandKind {
     DockerTest {
         image: String,
     },
+    /// Generate the phase 1 gate soak configuration (10 000 points).
+    SoakConfig(soak::SoakArgs),
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
@@ -66,6 +69,7 @@ fn main() -> Result<()> {
         CommandKind::PackageDotnet { rid, out } => package_dotnet(&rid, &out),
         CommandKind::Smoke { archive } => smoke(&archive),
         CommandKind::DockerTest { image } => docker_test(&image),
+        CommandKind::SoakConfig(args) => soak::write(&args),
     }
 }
 fn repo_root() -> Result<PathBuf> {
