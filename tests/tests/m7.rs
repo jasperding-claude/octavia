@@ -106,37 +106,48 @@ async fn ac_m7_01_m7_02_m7_03_m7_05_m7_06_m7_07_m7_09_m7_10() {
     tokio::fs::copy(&storage, db.join(storage.file_name().unwrap()))
         .await
         .unwrap();
-    let addr = tokio::net::TcpListener::bind("127.0.0.1:0")
+    let (addr, child) = loop {
+        let addr = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut child = Command::new(bin("octavia-engine").await)
+            .current_dir(tmp.path())
+            .args([
+                "run",
+                "--listen",
+                &addr.to_string(),
+                "--dev-mode",
+                "--data-dir",
+            ])
+            .arg(tmp.path())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let ready = timeout(Duration::from_secs(15), async {
+            loop {
+                if child.try_wait().unwrap().is_some() {
+                    return false;
+                }
+                if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                    return true;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
         .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let child = Command::new(bin("octavia-engine").await)
-        .current_dir(tmp.path())
-        .args([
-            "run",
-            "--listen",
-            &addr.to_string(),
-            "--dev-mode",
-            "--data-dir",
-        ])
-        .arg(tmp.path())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+        .unwrap_or(false);
+        if ready {
+            break (addr, child);
+        }
+    };
     let n = Node {
         _child: child,
         tmp,
         url: format!("http://{addr}/mcp"),
         cli: bin("octavia").await,
     };
-    timeout(Duration::from_secs(15), async {
-        while tokio::net::TcpStream::connect(addr).await.is_err() {
-            sleep(Duration::from_millis(50)).await
-        }
-    })
-    .await
-    .unwrap();
     let admin = tokio::fs::read_to_string(n.tmp.path().join("admin.token"))
         .await
         .unwrap();

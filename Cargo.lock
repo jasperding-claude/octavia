@@ -2860,11 +2860,14 @@ dependencies = [
  "clap",
  "csv",
  "humantime",
+ "libc",
+ "octavia-config",
  "reqwest",
  "rmcp",
  "serde_json",
  "serde_yaml",
  "tokio",
+ "windows-service",
 ]
 
 [[package]]
@@ -2998,6 +3001,7 @@ dependencies = [
  "rcgen",
  "rustls 0.23.49",
  "tokio",
+ "windows-service",
 ]
 
 [[package]]
@@ -3018,11 +3022,13 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_norway",
  "sha2 0.10.9",
  "subtle",
  "sysinfo",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -5861,6 +5867,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6020,6 +6032,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6"
 dependencies = [
  "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.2",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6310,6 +6333,24 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "ed25519-dalek",
+ "octavia-config",
+ "octavia-plugin-host",
+ "octavia-sdk",
+ "rand 0.8.8",
+ "semver",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
 ]
 
 [[package]]

@@ -38,7 +38,8 @@ pub(super) struct Group {
     period: Duration,
     points: Arc<Vec<PointRef>>,
     pub stall: Arc<AtomicBool>,
-    beat: Arc<Mutex<Instant>>,
+    pub freeze: Arc<AtomicBool>,
+    pub(crate) beat: Arc<Mutex<Instant>>,
 }
 impl Group {
     pub fn new(name: String, period: Duration, points: Vec<PointRef>) -> Self {
@@ -47,6 +48,7 @@ impl Group {
             period,
             points: Arc::new(points),
             stall: Arc::default(),
+            freeze: Arc::default(),
             beat: Arc::new(Mutex::new(Instant::now())),
         }
     }
@@ -223,8 +225,12 @@ impl DeviceTask {
         let mut pulse = interval(self.options.watchdog_period);
         let mut streams = HashMap::new();
         loop {
+            if g.freeze.load(Relaxed) {
+                sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             if g.stall.swap(false, Relaxed) {
-                sleep(Duration::from_secs(15)).await
+                sleep(Duration::from_secs(15)).await;
             }
             if !self.subscribe {
                 tokio::select! {_=ticks.tick()=>{},_=pulse.tick()=>{g.pulse();continue}}

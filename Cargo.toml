@@ -16,6 +16,7 @@ members = [
     "storage/sqlite",
     "sinks/mqtt",
     "tests",
+    "xtask",
 ]
 exclude = ["poc", "processors"]
 

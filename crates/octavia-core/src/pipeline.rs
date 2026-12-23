@@ -81,6 +81,8 @@ struct Inner {
     order: Vec<Arc<tokio::sync::Mutex<()>>>,
     versions: RwLock<HashMap<String, Version>>,
     stats: Mutex<HashMap<String, HashMap<String, Stats>>>,
+    heartbeat: Mutex<Instant>,
+    configured: AtomicBool,
 }
 #[derive(Clone)]
 pub struct Pipeline(Arc<Inner>);
@@ -92,7 +94,7 @@ impl Pipeline {
         events: impl EventPublisher,
     ) -> Self {
         let n = shards.max(1);
-        Self(Arc::new(Inner {
+        let inner = Arc::new(Inner {
             catalog,
             limits,
             events: Box::new(events),
@@ -100,7 +102,19 @@ impl Pipeline {
             order: (0..n).map(|_| Arc::default()).collect(),
             versions: Default::default(),
             stats: Default::default(),
-        }))
+            heartbeat: Mutex::new(Instant::now()),
+            configured: AtomicBool::new(false),
+        });
+        let weak = Arc::downgrade(&inner);
+        tokio::spawn(async move {
+            let mut pulse = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                pulse.tick().await;
+                let Some(inner) = weak.upgrade() else { break };
+                *inner.heartbeat.lock() = Instant::now();
+            }
+        });
+        Self(inner)
     }
     fn index(&self, device: &str) -> usize {
         let mut h = DefaultHasher::new();
@@ -123,6 +137,9 @@ impl Pipeline {
         points: Vec<(u32, Vec<Step>)>,
         templates: Templates,
     ) -> Result<()> {
+        if !points.is_empty() {
+            self.0.configured.store(true, Relaxed);
+        }
         let index = self.index(&device);
         let inner = self.0.clone();
         tokio::task::spawn_blocking(move || {
@@ -207,6 +224,9 @@ impl Pipeline {
         })
         .await?
     }
+    pub(super) fn liveness(&self, stale_after: Duration) -> bool {
+        !self.0.configured.load(Relaxed) || self.0.heartbeat.lock().elapsed() < stale_after
+    }
     pub async fn reload_operator(&self, id: &str, new_version_dir: PathBuf) -> Result<()> {
         let inner = self.0.clone();
         let id = id.to_owned();
@@ -270,12 +290,14 @@ impl Pipeline {
         let inner = self.0.clone();
         let device = device.to_owned();
         let permit = inner.order[i].clone().lock_owned().await;
-        Ok(tokio::task::spawn_blocking(move || {
+        let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _gate = inner.versions.read();
             inner.shards[i].lock().run(batch, &device, &inner)
         })
-        .await?)
+        .await?;
+        *self.0.heartbeat.lock() = Instant::now();
+        Ok(result)
     }
 }
 impl Shard {

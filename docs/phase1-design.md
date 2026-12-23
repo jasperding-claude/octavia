@@ -420,6 +420,15 @@ octavia service install|uninstall|start|stop     # 本机，不走 MCP
 - 服务：Linux 用 systemd（`Type=notify` + `WatchdogSec=30`）；Windows 用 `windows-service` crate 注册服务并配置失败后重启。
 - 数据目录：Linux `/var/lib/octavia`，Windows `%ProgramData%\Octavia`，可用 `--data-dir` 覆盖。
 
+M10 实现补充（2026-12-22）：
+
+- 压缩包布局：`bin/`（引擎、命令行）、`plugins/`（全部官方插件，已签名）、`trust/`（签名公钥）、`config/default.yaml`（只启用本机监控设备）、`systemd/octavia.service`、README、LICENSE。由 `cargo xtask package --target <三元组>` 生成；C# 驱动宿主由 `cargo xtask package-dotnet --rid <rid>` 单独打包。
+- 安装根目录：可执行文件所在目录叫 `bin` 时取它的上一级，否则取可执行文件所在目录。引擎从根目录的 `plugins/` 发现插件，同时信任根目录 `trust/` 与数据目录 `trust/` 里的公钥；数据目录还没有配置时，把根目录的 `config/default.yaml` 应用为第 1 版，已有配置不覆盖。
+- 签名：发布流程用仓库密钥 `OCTAVIA_SIGNING_KEY` 签名；没有时用开发密钥并给出警告。官方私钥的保管方式仍待定（第 13 节），代码里保留 `TODO(official-key)`。
+- musl 构建：需要 musl-tools，xtask 自动设置 `CC_<三元组>=musl-gcc`（`aws-lc-sys` 需要 C 编译器）。
+- Docker 镜像：构建阶段用 musl 打包，运行阶段用 `gcr.io/distroless/static-debian12:nonroot`，安装在 `/opt/octavia`，压缩后约 45 MB；监听 `0.0.0.0:7420` 并自动开启 TLS。
+- 冒烟测试 `cargo xtask smoke <压缩包>` 按服务的方式只传 `--data-dir` 启动引擎；`cargo xtask docker-test <镜像>` 执行 M10-04。发布流程（`release.yml`，tag 或手动触发）在 5 个目标上打包并全部跑冒烟测试，构建多架构镜像并跑 M10-04；PR 上的 CI 只打 Linux x64 包并跑冒烟测试。
+
 ## 12. 里程碑
 
 每个里程碑 1–2 周，结束时按验收文档对应小节验收，通过后再开始下一个。工期是一个人配合 AI 的粗估，合计约 16 周（4 个月），其中 M10 的 72 小时浸泡和真实设备复测必须在现场完成。

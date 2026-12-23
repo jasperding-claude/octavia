@@ -40,28 +40,58 @@ pub struct Engine {
 }
 impl Engine {
     pub async fn start(dir: PathBuf, plugins: Vec<PathBuf>, dev: bool) -> Result<Self> {
+        Self::start_with_install_root(dir, plugins, dev, None).await
+    }
+    pub async fn start_with_install_root(
+        dir: PathBuf,
+        plugins: Vec<PathBuf>,
+        dev: bool,
+        install_root: Option<PathBuf>,
+    ) -> Result<Self> {
         let auth = Auth::open(dir.clone()).await?;
         let path = dir.join("config");
+        let data_trust = dir.join("trust");
         let (doc, catalog) = spawn_blocking(move || -> Result<_> {
-            let mut store = ConfigStore::open(&path)?;
-            if store.current()?.is_none() {
-                store.commit(
-                    serde_json::from_value(
-                        json!({"version":1,"node":{"id":"octavia"},"channels":[]}),
-                    )?,
-                    None,
-                    CommitInfo::default(),
-                )?;
-            }
             let mut dirs = plugins.into_iter();
-            let mut catalog = PluginCatalog::scan_with_dev_mode(
-                dirs.next().context("missing plugins directory")?,
-                dev,
-            );
+            let first = dirs.next().context("missing plugins directory")?;
+            let mut extra_trust = vec![data_trust];
+            if let Some(root) = install_root.as_ref() {
+                extra_trust.push(root.join("trust"));
+            }
+            let mut catalog = PluginCatalog::scan_with_trust_dirs(&first, dev, &extra_trust);
             for p in dirs {
                 catalog
                     .plugins
-                    .extend(PluginCatalog::scan_with_dev_mode(p, dev).plugins);
+                    .extend(PluginCatalog::scan_with_trust_dirs(p, dev, &extra_trust).plugins);
+            }
+            let mut store = ConfigStore::open(&path)?;
+            if store.current()?.is_none() {
+                let default_path = install_root
+                    .as_ref()
+                    .map(|root| root.join("config/default.yaml"));
+                let (doc, source) = match default_path.filter(|path| path.is_file()) {
+                    Some(path) => (
+                        serde_norway::from_slice::<cfg::ConfigDocument>(&std::fs::read(&path)?)?,
+                        path.display().to_string(),
+                    ),
+                    None => (
+                        serde_json::from_value::<cfg::ConfigDocument>(json!({
+                            "version": 1,
+                            "node": {"id": "octavia"},
+                            "channels": []
+                        }))?,
+                        "built-in empty configuration".to_owned(),
+                    ),
+                };
+                store.commit(
+                    doc,
+                    None,
+                    CommitInfo {
+                        author: "system".into(),
+                        message: format!("default configuration from {source}"),
+                    },
+                )?;
+                tracing::info!(source = %source, "applied default configuration version 1");
             }
             Ok((store.current()?.context("missing config")?.doc, catalog))
         })
@@ -89,6 +119,19 @@ impl Engine {
     pub async fn shutdown(&self) {
         if let Some(n) = self.node.lock().await.take() {
             n.core.shutdown().await
+        }
+    }
+    pub async fn core_liveness(&self, stale_after: Duration) -> bool {
+        self.node
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|node| node.core.liveness(stale_after))
+    }
+    #[doc(hidden)]
+    pub async fn stall_scans_for_test(&self) {
+        if let Some(node) = self.node.lock().await.as_ref() {
+            node.core.stall_scans_for_test();
         }
     }
     // Only undo the version under observation. A later operator change wins.
