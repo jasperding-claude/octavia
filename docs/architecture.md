@@ -206,7 +206,7 @@ flowchart TB
 
 ### 4.5 MQTT 与其他输出
 
-MQTT 推送是一个输出（Sink）插件，基于 MQTTnet：
+MQTT 推送是一个输出（Sink）插件，Rust 实现，基于 rumqttc：
 
 - 沿用原型的双层话题：设备批量 JSON 话题 + 逐点位子话题，话题模板可配置。
 - 可选 Sparkplug B 编码（出生/死亡证书、别名、Protobuf），对接 Ignition 等 SCADA。
