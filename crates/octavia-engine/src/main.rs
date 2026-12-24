@@ -177,8 +177,14 @@ async fn run_engine(
     engine.shutdown().await;
     Ok(result?)
 }
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Return temporary config allocations even when the worker goes idle (M10-06).
+    mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
     let args = Args::parse();
     #[cfg(windows)]
     if matches!(args, Args::ServiceRun) {

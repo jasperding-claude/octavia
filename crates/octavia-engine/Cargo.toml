@@ -11,6 +11,7 @@ name = "octavia-engine"
 path = "src/main.rs"
 
 [dependencies]
+mimalloc.workspace = true
 anyhow.workspace=true
 tokio.workspace=true
 octavia-mcp={path="../octavia-mcp"}

@@ -448,6 +448,10 @@ impl Driver for Simulator {
         )))
     }
 }
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = sidecar::Args::parse();

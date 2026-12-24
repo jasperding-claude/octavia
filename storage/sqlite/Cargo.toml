@@ -9,6 +9,7 @@ publish=false
 workspace=true
 
 [dependencies]
+mimalloc.workspace = true
 octavia-sdk={path="../../crates/octavia-sdk"}
 anyhow.workspace=true
 clap.workspace=true

@@ -385,6 +385,10 @@ impl Sink for Service {
         .map_err(internal)?
     }
 }
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = sidecar::Args::parse();

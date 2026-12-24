@@ -32,6 +32,10 @@ use tonic::Status;
 const ID: &str = "octavia.driver.opcua";
 const WRITE: bool = true;
 const PUSH: bool = true;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> anyhow::Result<()> {
     run()
 }
