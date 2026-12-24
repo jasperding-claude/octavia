@@ -142,6 +142,20 @@ async fn overhead(minutes: u64) {
     cpu /= (minutes * 60) as f32;
     let measured = format!("M8-15 CPU {cpu}% peak RSS {rss} bytes peak private_bytes {private:?}");
     eprintln!("{measured}");
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        use tokio::io::AsyncWriteExt;
+        let mut summary = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .await
+            .unwrap();
+        summary
+            .write_all(format!("{measured}\n").as_bytes())
+            .await
+            .unwrap();
+        summary.flush().await.unwrap();
+    }
     #[cfg(windows)]
     let memory = private.unwrap_or_else(|| panic!("Windows private_bytes unavailable: {measured}"));
     #[cfg(not(windows))]

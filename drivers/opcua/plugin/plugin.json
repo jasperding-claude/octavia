@@ -4,6 +4,7 @@
   "kind": "driver",
   "sdk": "^0.1",
   "runtime": "sidecar",
+  "dataDirs": {"pkiDir": "pki/opcua"},
   "entry": {
     "exec": "octavia-driver-opcua"
   },

@@ -25,7 +25,34 @@ pub struct Manifest {
     pub platforms: Vec<String>,
     pub edition: Edition,
     pub description: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "data_dirs"
+    )]
+    pub data_dirs: BTreeMap<String, PathBuf>,
 }
+
+fn data_dirs<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> std::result::Result<BTreeMap<String, PathBuf>, D::Error> {
+    let dirs = BTreeMap::<String, String>::deserialize(de)?;
+    dirs.into_iter()
+        .map(|(param, path)| {
+            // Check both separator styles even when inspecting a package on Unix.
+            if path.starts_with(['/', '\\'])
+                || path.as_bytes().get(1) == Some(&b':')
+                || path.split(['/', '\\']).any(|part| part == "..")
+            {
+                return Err(serde::de::Error::custom(format!(
+                    "dataDirs.{param} must be a relative path without '..', got {path:?}"
+                )));
+            }
+            Ok((param, PathBuf::from(path)))
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -316,6 +343,22 @@ mod tests {
         });
         let manifest: Manifest = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(manifest).unwrap(), value);
+    }
+
+    #[test]
+    fn manifest_data_dirs() {
+        let mut value = serde_json::json!({
+            "id":"example.driver","version":"1.0.0","kind":"driver",
+            "sdk":"*","runtime":"sidecar","entry":{"exec":"example"},
+            "platforms":[platform()],"edition":"community","dataDirs":{"cache":"cache/files"}
+        });
+        let manifest: Manifest = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(manifest.data_dirs["cache"], Path::new("cache/files"));
+        for path in ["/tmp", r"C:\tmp", r"\\server\share", "a/../b", r"..\b"] {
+            value["dataDirs"]["cache"] = path.into();
+            let err = serde_json::from_value::<Manifest>(value.clone()).unwrap_err();
+            assert!(err.to_string().contains("dataDirs.cache"), "{err}");
+        }
     }
 
     #[test]

@@ -168,7 +168,10 @@ async fn load(seconds: u64, rss: bool) {
         while let Ok(s) = feed.receiver.recv().await {
             *counts.entry(s.point).or_default() += 1;
             if let Some(rows) = expected.get_mut(&s.point) {
-                rows.push(s.into())
+                rows.push(Sample {
+                    point: 0,
+                    ..s.into()
+                })
             }
         }
         assert_eq!(feed.dropped.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -252,11 +255,12 @@ fn verify_load(
     let mut seen = HashMap::<u32, usize>::new();
     for table in tables {
         let mut s = c
-            .prepare(&format!("SELECT handle,ts FROM {table} ORDER BY point,ts"))
+            .prepare(&format!("SELECT p.point_id,s.ts FROM {table} s JOIN points p ON p.id=s.point ORDER BY s.point,s.ts"))
             .unwrap();
         let mut data = s.query([]).unwrap();
         while let Some(r) = data.next().unwrap() {
-            let h: u32 = r.get(0).unwrap();
+            let id: String = r.get(0).unwrap();
+            let h = map[&id];
             let ts: i64 = r.get(1).unwrap();
             *seen.entry(h).or_default() += 1;
             if let Some(prev) = last.insert(h, ts) {
@@ -466,7 +470,14 @@ async fn recover(seconds: u64) {
         let sample = feed.receiver.try_recv().unwrap();
         assert!(sample.source_ts > prev);
         prev = sample.source_ts;
-        assert_eq!(r.last, Some(sample.into()))
+        assert_eq!(r.point_id, "p0");
+        assert_eq!(
+            r.last,
+            Some(Sample {
+                point: 0,
+                ..sample.into()
+            })
+        )
     }
     assert!(feed.receiver.is_empty());
     core.shutdown().await

@@ -198,8 +198,7 @@ fn day_table(c: &Connection, day: i64, text: bool) -> anyhow::Result<String> {
  ts INTEGER, -- Source time, signed Unix milliseconds UTC within this day.
  {columns}
  quality INTEGER, -- SDK quality bits, 0 through 49151.
- server_ts INTEGER, -- Receipt time, signed Unix milliseconds UTC.
- handle INTEGER -- Original process handle, unsigned 32-bit.
+ server_ts INTEGER -- Receipt time, signed Unix milliseconds UTC.
  );
  CREATE INDEX IF NOT EXISTS idx_{table} ON {table}(point,ts);"
     ))?;
@@ -247,40 +246,24 @@ fn write(c: &mut Connection, b: Batch) -> anyhow::Result<Ack> {
             std::collections::hash_map::Entry::Vacant(e) => {
                 let table = day_table(&tx, day, text)?;
                 let fields = if text {
-                    "?,?,?,?,?,?"
+                    "(point,ts,value,quality,server_ts) VALUES(?,?,?,?,?)"
                 } else {
-                    "?,?,?,?,?,?,?,?"
+                    "(point,ts,value,ivalue,kind,quality,server_ts) VALUES(?,?,?,?,?,?,?)"
                 };
-                e.insert(tx.prepare_cached(&format!("INSERT INTO {table} VALUES({fields})"))?)
+                e.insert(tx.prepare_cached(&format!("INSERT INTO {table} {fields}"))?)
             }
         };
         let quality = common::Quality::from(s.quality).bits;
         let (v, i, k) = match s.value {
             Value::Str(t) => {
-                stmt.execute(params![
-                    point,
-                    s.source_ts,
-                    t,
-                    quality,
-                    s.server_ts,
-                    s.point
-                ])?;
+                stmt.execute(params![point, s.source_ts, t, quality, s.server_ts])?;
                 continue;
             }
             Value::I64(i) => (None, Some(i), 2),
             Value::F64(x) => (Some(x), None, 1),
             Value::Bool(x) => (Some(u8::from(x) as f64), None, 3),
         };
-        stmt.execute(params![
-            point,
-            s.source_ts,
-            v,
-            i,
-            k,
-            quality,
-            s.server_ts,
-            s.point
-        ])?;
+        stmt.execute(params![point, s.source_ts, v, i, k, quality, s.server_ts])?;
     }
     drop((inserts, find, insert));
     for e in b.events {
@@ -365,29 +348,29 @@ fn query(c: &Connection, mut q: QueryRequest) -> anyhow::Result<QueryReply> {
                 format!("WITH buckets AS (SELECT CAST((ts-?2)*{n}/{width} AS INTEGER) AS slot,
  min({x}) AS lo,max({x}) AS hi,total({x}) AS total_value,count({x}) AS n,max(ts) AS latest
  FROM {table} WHERE {filter} GROUP BY slot)
- SELECT ts,server_ts,quality,handle,{values},slot,lo,hi,total_value,n FROM buckets JOIN {table}
+ SELECT ts,server_ts,quality,{values},slot,lo,hi,total_value,n FROM buckets JOIN {table}
  ON rowid=(SELECT rowid FROM {table} WHERE point=?1 AND ts=latest ORDER BY rowid DESC LIMIT 1) ORDER BY slot")
             } else {
-                format!("SELECT ts,server_ts,quality,handle,{values} FROM {table} WHERE {filter} ORDER BY ts,rowid")
+                format!("SELECT ts,server_ts,quality,{values} FROM {table} WHERE {filter} ORDER BY ts,rowid")
             };
             let mut stmt = c.prepare_cached(&sql)?;
             let mut result = stmt.query([point, q.start_ms, q.end_ms])?;
             while let Some(r) = result.next()? {
-                let value = match r.get::<_, i32>(6)? {
-                    1 => Value::F64(r.get::<_, Option<f64>>(4)?.unwrap_or(f64::NAN)),
-                    2 => Value::I64(r.get(5)?),
-                    3 => Value::Bool(r.get::<_, f64>(4)? != 0.),
-                    _ => Value::Str(r.get(4)?),
+                let value = match r.get::<_, i32>(5)? {
+                    1 => Value::F64(r.get::<_, Option<f64>>(3)?.unwrap_or(f64::NAN)),
+                    2 => Value::I64(r.get(4)?),
+                    3 => Value::Bool(r.get::<_, f64>(3)? != 0.),
+                    _ => Value::Str(r.get(3)?),
                 };
                 let last = common::Sample {
                     source_ts: r.get(0)?,
                     server_ts: r.get(1)?,
                     quality: Some(common::Quality { bits: r.get(2)? }),
-                    point: r.get(3)?,
+                    point: 0, // Historical identity is carried by Row.point_id.
                     value: Some(value.into()),
                 };
                 if let Some(n) = q.buckets {
-                    let slot = r.get::<_, i64>(7)?.min(i64::from(n) - 1);
+                    let slot = r.get::<_, i64>(6)?.min(i64::from(n) - 1);
                     let b = groups.entry(slot).or_default();
                     let row = &mut b.row;
                     row.point_id.clone_from(&id);
@@ -401,12 +384,12 @@ fn query(c: &Connection, mut q: QueryRequest) -> anyhow::Result<QueryReply> {
                     {
                         row.last = Some(last)
                     }
-                    if let Some(lo) = r.get::<_, Option<f64>>(8)? {
-                        let hi: f64 = r.get(9)?;
+                    if let Some(lo) = r.get::<_, Option<f64>>(7)? {
+                        let hi: f64 = r.get(8)?;
                         row.min = Some(row.min.unwrap_or(lo).min(lo));
                         row.max = Some(row.max.unwrap_or(hi).max(hi));
-                        b.sum += r.get::<_, f64>(10)?;
-                        b.count += r.get::<_, u64>(11)?;
+                        b.sum += r.get::<_, f64>(9)?;
+                        b.count += r.get::<_, u64>(10)?;
                         row.avg = Some(b.sum / b.count as f64);
                     }
                 } else {
