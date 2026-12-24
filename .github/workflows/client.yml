@@ -1,0 +1,89 @@
+name: Client
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'client/**'
+      - '.github/workflows/client.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - '.github/workflows/client.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev xvfb xauth
+      - name: Check Dart package
+        working-directory: client/packages/octavia_mcp
+        run: |
+          dart pub get
+          dart format --set-exit-if-changed .
+          dart analyze
+          dart test
+      - name: Check Flutter app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          dart format --set-exit-if-changed .
+          flutter analyze
+          flutter test
+          xvfb-run -a flutter test integration_test -d linux
+      - run: flutter build linux
+      - run: flutter build web --target lib/main_web.dart
+      - name: Playwright web console
+        working-directory: client/e2e
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+        run: |
+          npm ci
+          npm test
+
+  build:
+    # C0-05: Enable this matrix on PRs after its first green run so it won't block auto-merge.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows
+            runner: windows-latest
+          - target: macos
+            runner: macos-latest
+          - target: apk --debug
+            runner: ubuntu-latest
+          - target: ios --no-codesign
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'apk --debug'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+      - working-directory: client/app
+        run: flutter build ${{ matrix.target }}

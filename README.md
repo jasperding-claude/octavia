@@ -23,3 +23,34 @@ cargo test --workspace
 ```
 
 `poc/` 已冻结，仅供参考。
+
+## Client
+
+在仓库根目录运行以下命令。Ubuntu 需要 `clang cmake ninja-build pkg-config libgtk-3-dev xvfb xauth`。Web 测试默认使用 Playwright 1.63 配套的 Chromium，已安装 Google Chrome 时也可用 `PLAYWRIGHT_CHANNEL=chrome npm test`。
+
+```bash
+mise trust && mise install
+eval "$(mise env -s bash)"
+
+cd client/packages/octavia_mcp
+dart pub get
+dart format --set-exit-if-changed .
+dart analyze
+dart test
+
+cd ../../app
+flutter pub get
+flutter gen-l10n
+dart format --set-exit-if-changed .
+flutter analyze
+flutter test
+xvfb-run flutter test integration_test -d linux
+flutter build linux
+flutter build web --target lib/main_web.dart
+
+cd ../e2e
+npm ci
+npm test
+```
+
+本地控制台使用 `cd client/app && flutter run -d linux --target lib/main_console.dart`（从仓库根目录运行）。
