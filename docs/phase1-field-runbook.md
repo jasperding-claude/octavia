@@ -49,7 +49,7 @@
 
 ### 1.4 安装包和工具
 
-- **引擎安装包**：GitHub Release 里对应网关平台的 `octavia-<版本>-<平台>.tar.gz`。GitHub Actions 因账单问题恢复之前 Release 流程跑不了，可以在开发机上用 `cargo xtask package --target <三元组>` 构建（x86_64 已验证；arm64 包还没在 CI 上验证过）。
+- **引擎安装包**：GitHub Release 里对应网关平台的 `octavia-<版本>-<平台>.tar.gz`。GitHub Actions 因账单问题恢复之前 Release 流程跑不了，可以在开发机上用 `cargo xtask package --target <三元组>` 构建（x86_64 已验证；arm64 包还没在 CI 上验证过）。网关型号与配置见[网关选型建议](gateway-selection.md)：浸泡用 x86_64 工控机，装 **musl 版**（`x86_64-unknown-linux-musl`）。glibc 版需要 glibc 2.39 以上，Debian 12、Ubuntu 22.04 上跑不了。
 - **仓库副本**：仿真机和你的电脑上各需要一份仓库，用来构建 `modbus-sim`、生成浸泡配置、跑报告脚本。需要 Rust 工具链（`rustup`，仓库根目录的 `rust-toolchain.toml` 会自动选版本）和 Python 3。
 - **网关上需要的工具**：`bash`、`du`、`df`、`systemctl`（一般都自带）。把仓库里的 `tools/soak/soak.sh` 拷到网关上。
 
@@ -292,7 +292,7 @@ sudo mv /var/lib/octavia/pki/opcua/rejected/<证书文件> /var/lib/octavia/pki/
 
 1. **SQLite 保留期与磁盘（已确认）。** 原先写的是保留 7 天，但 72 小时内看不到按保留期删表，GATE-06 无法验证；而且 72 小时全量存储要约 150 GB。现改为**保留期 1 天**（`soak-config` 的默认值，即 `--retention 1d`），第 2、3 天能看到旧日表被删、磁盘停止增长，峰值约 100 至 150 GB。如果网关磁盘小于 256 GB，再加 `--store-every 10s`，把 1 万个仿真点改成每 10 秒存一次（每天约 5 GB），采集压力不变、存储压力降为十分之一；真实 PLC 和本机监控点位仍然全量存储。
 2. **GATE-04 内存的评估区间。** 验收文档要求看第 24 至 72 小时的内存增长，但第 60 小时要计划重启网关，重启后内存从头开始。报告脚本改为评估**第 24 小时到计划重启前**（36 小时），把这段分前后两半比较增长。
-3. **GATE-03 延迟的量法。** 引擎目前没有直接输出「读到入库」的端到端延迟。报告脚本用两个量代替：各设备读周期的 p99（`octavia status` 里的 `p99`），以及存储积压（已发出批次与已入库批次之差，扰动窗口外应不超过 2 批）。网关目标值确定后用 `--p99-ms` 传入。
+3. **GATE-03 延迟的量法。** 引擎目前没有直接输出「读到入库」的端到端延迟。报告脚本用两个量代替：各设备读周期的 p99（`octavia status` 里的 `p99`），以及存储积压（已发出批次与已入库批次之差，扰动窗口外应不超过 2 批）。x86_64 网关的目标值为 60 毫秒（`--p99-ms 60`）。
 4. **引擎内存（已修复）。** 开发环境演练中引擎内存曾到 122 MB、164 MB，超过验收文档第 2 节「≤ 80 MB」的基线。2026-12-24 的对照实验查明原因是 glibc 默认按线程开多个内存分区（arena），反复的大块临时分配（应用 1 万点位配置、`status` 查询）释放后不还给系统：全新启动并应用浸泡配置后稳定在约 80 MB（其中约 21 MB 是程序代码）；同一配置再应用 6 次升到 152 MB，`status` 查询 12 轮升到约 110 MB；存储暂停 1 分钟再补写只多 3 MB。设置 `MALLOC_ARENA_MAX=1` 后，三种情况分别为 66→76 MB、66→70 MB、65 MB 不变，说明不是代码泄漏。已于同日修复：引擎、命令行和全部 Rust sidecar 改用 mimalloc 分配器，新增自动长测 M10-06。修复后同样的浸泡配置首次应用约 62 MB，再应用 6 次 70 MB，`status` 查询 12 轮 63→65 MB。浸泡时仍以 GATE-04 的实测为准。
 
 ### 7.2 准备
@@ -478,7 +478,7 @@ sudo ./soak.sh collect /root/soak <起点> <终点> mb00_r0 mb03_r500 mb07_r0 si
 把网关上的 `/root/soak` 目录和 MQTT 服务器上的 `mqtt-sim00.log` 拷到有仓库的电脑上，生成报告：
 
 ```bash
-python3 tools/soak/report.py soak --start <起点> --end <终点> --sim-start <仿真器启动时间> --p99-ms <网关目标值> --mqtt-log mqtt-sim00.log > soak-report.md
+python3 tools/soak/report.py soak --start <起点> --end <终点> --sim-start <仿真器启动时间> --p99-ms 60 --mqtt-log mqtt-sim00.log > soak-report.md
 ```
 
 报告开头是 GATE-01 至 GATE-08 的结论表，后面是每一项的明细。
