@@ -222,6 +222,22 @@ pub struct Core {
     events: Events,
     alarms: alarm::Worker,
 }
+
+async fn apply_data_dirs(
+    root: &std::path::Path,
+    manifest: &octavia_plugin_host::Manifest,
+    params: &mut octavia_config::Params,
+) -> std::io::Result<()> {
+    for (name, relative) in &manifest.data_dirs {
+        if !params.contains_key(name) {
+            let path = std::path::absolute(root.join(relative))?;
+            tokio::fs::create_dir_all(&path).await?;
+            params.insert(name.clone(), serde_json::json!(path));
+        }
+    }
+    Ok(())
+}
+
 impl Core {
     /// Returns whether every active core subsystem has made progress recently.
     /// A subsystem that is not configured is omitted from the check.
@@ -439,19 +455,20 @@ impl Core {
         }
         self.configure_storage(&doc).await?;
         let mut channels = HashSet::new();
-        for (key, (plugin, heap)) in drivers {
-            if let Some(host) = self.hosts.get(&key) {
+        for (key, (plugin, heap)) in &drivers {
+            let heap = *heap;
+            if let Some(host) = self.hosts.get(key) {
                 if host.dotnet_heap_bytes() == heap {
                     continue;
                 }
                 channels.extend(
                     keys.iter()
-                        .filter(|(_, k)| **k == key)
+                        .filter(|(_, k)| *k == key)
                         .map(|(id, _)| id.clone()),
                 );
             }
             let host = SidecarSupervisor::start(
-                plugin,
+                plugin.clone(),
                 Uuid::new_v4().simple().to_string(),
                 &self.path,
                 octavia_plugin_host::SupervisorConfig {
@@ -461,7 +478,7 @@ impl Core {
                 self.events.clone(),
             )
             .await?;
-            self.hosts.insert(key, Arc::new(host));
+            self.hosts.insert(key.clone(), Arc::new(host));
         }
         let mut reconnect = HashSet::new();
         let mut rebuild = HashSet::new();
@@ -544,7 +561,9 @@ impl Core {
             if c.devices.is_empty() {
                 continue;
             }
-            let host = self.hosts[&keys[&c.id]].clone();
+            let key = &keys[&c.id];
+            let host = self.hosts[key].clone();
+            let manifest = &drivers[key].0.manifest;
             for d in c.devices {
                 if self.devices.contains_key(&d.id) && !rebuild.contains(&d.id) {
                     continue;
@@ -574,12 +593,8 @@ impl Core {
                 let mut params = c.params.clone();
                 params.extend(d.extra);
                 params.extend(d.params);
-                if c.driver.id == "octavia.driver.opcua" {
-                    params
-                        .entry("pkiDir".to_owned())
-                        .or_insert_with(|| serde_json::json!(self.path.join("pki/opcua")));
-                }
                 params.insert("write".into(), serde_json::json!(d.write));
+                apply_data_dirs(&self.path, manifest, &mut params).await?;
                 let subscribe = params.get("mode").is_some_and(|v| v == "subscribe");
                 let (groups, rx) = watch::channel(groups);
                 let stats = Arc::default();
@@ -655,6 +670,28 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn sidecar_device_data_dirs_preserve_explicit_params() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = serde_json::from_value(serde_json::json!({
+            "id":"example.driver","version":"1.0.0","kind":"driver","sdk":"*",
+            "runtime":"sidecar","entry":{"exec":"example"},"platforms":[],"edition":"community",
+            "dataDirs":{"cache":"nested/cache","state":"unused"}
+        }))
+        .unwrap();
+        let mut params = [("state".into(), "custom".into())].into();
+        apply_data_dirs(root.path(), &manifest, &mut params)
+            .await
+            .unwrap();
+        let path = root.path().join("nested/cache");
+        assert_eq!(params["cache"], serde_json::json!(path));
+        assert!(tokio::fs::try_exists(path).await.unwrap());
+        assert_eq!(params["state"], "custom");
+        assert!(!tokio::fs::try_exists(root.path().join("unused"))
+            .await
+            .unwrap());
+    }
+
     #[test]
     fn bounded_feeds_are_independent() {
         let bus = Bus::default();

@@ -229,6 +229,7 @@ flowchart LR
 ```
 
 - 清单格式见架构文档 5.2；阶段 1 支持 `runtime: sidecar | wasm`。
+- 数据目录参数（2026-12-24 补充）：sidecar 插件需要在数据目录下长期保存文件时（如 OPC UA 证书），在清单里声明 `"dataDirs": {"<参数名>": "<相对路径>"}`。引擎启动该插件的设备时，若设备参数里没有这个参数，就填入 `<数据目录>/<相对路径>` 的绝对路径，并确保目录存在。相对路径不能是绝对路径，不能含 `..`。引擎不再按插件 id 特殊处理。
 - 配置里写插件 id + 版本范围（如 `octavia.driver.modbus@1.x`），宿主选满足范围的最高已安装版本。
 - 签名：Ed25519，对清单和所有文件的 SHA-256 列表签名。受信公钥列表在 `<数据目录>/trust/`，官方公钥内置。`engine.devMode: true` 时跳过签名校验并在启动日志和 `node/health` 里明确标出。
 
@@ -328,13 +329,13 @@ Modbus 地址格式（兼容原型的 `40001` 写法）：
 
 OPC UA 库已于 2026-12-17 评估选定 async-opcua 0.19，原始数据见 `drivers/opcua/EVALUATION.md`。两个库在订阅、Basic256Sha256 和读 1000 个节点的耗时上都达标（中位数均不到 1 毫秒，差距在测量误差内）。选 async-opcua 的理由：服务器重启后能自动恢复订阅（约 475 毫秒），open62541 需要应用自己重建；构建只需要 Rust 工具链，open62541 要 C 编译器、CMake 和 libclang，Windows 和 ARM 交叉编译更麻烦。两者许可证都是 MPL-2.0。
 
-OPC UA 证书目录默认是 `<数据目录>/pki/opcua`，由引擎在启动驱动时传入 `pkiDir` 参数。被拒绝的服务器证书存进 `rejected/`，人工核对指纹后原样移到 `trusted/` 才放行。
+OPC UA 证书目录默认是 `<数据目录>/pki/opcua`：驱动清单声明 `"dataDirs": {"pkiDir": "pki/opcua"}`，引擎据此在启动驱动时传入 `pkiDir` 参数（见 6.1 节）。被拒绝的服务器证书存进 `rejected/`，人工核对指纹后原样移到 `trusted/` 才放行。
 
 ## 8. 存储与输出
 
 ### 8.1 SQLite 存储 sidecar
 
-- 表结构：`samples(point_id INTEGER, ts INTEGER, value REAL, quality INTEGER)` 按天分表（`samples_20261216`），保留期删除直接删表，避免大范围 `DELETE`。字符串值单独一张表。点位 id 映射在 `points` 表。
+- 表结构：`samples(point_id INTEGER, ts INTEGER, value REAL, quality INTEGER, server_ts INTEGER)` 按天分表（2026-12-24 去掉了只在进程内有意义的 `handle` 列；之前建的日表仍可读）（`samples_20261216`），保留期删除直接删表，避免大范围 `DELETE`。字符串值单独一张表。点位 id 映射在 `points` 表。
 - 写入：WAL 模式，`synchronous=NORMAL`，每批一个事务，预编译语句批量插入；页缓存上限 64 MB（针对 PoC 发现的内存缓慢增长）。
 - 存储策略在引擎侧执行，sidecar 只管写：`all`、`on-change`（带死区）、`sample`（按周期抽样）、`alarm-only`。
 - 查询降采样：`Query` 带 `buckets` 参数时，按时间分桶返回每桶 min / max / avg / last，返回行数不超过桶数。

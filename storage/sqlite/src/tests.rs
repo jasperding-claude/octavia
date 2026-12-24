@@ -17,7 +17,7 @@ fn sample(id: &str, ts: i64, value: Value) -> StoredSample {
     StoredSample {
         point_id: id.into(),
         sample: Some(common::Sample {
-            point: 7,
+            point: 0,
             source_ts: ts,
             server_ts: ts + 1,
             value: Some(value.into()),
@@ -94,6 +94,8 @@ async fn describe_open_and_preconditions() {
 #[tokio::test]
 async fn write_batch_query_and_idempotence() {
     let (sql, _dir) = open().await;
+    let mut input = batch();
+    input.samples[0].sample.as_mut().unwrap().point = 7;
     let mut bad = batch();
     bad.samples[1].sample = None;
     assert_eq!(
@@ -102,7 +104,7 @@ async fn write_batch_query_and_idempotence() {
     );
     for _ in 0..2 {
         assert_eq!(
-            sql.write_batch(Req::new(batch()))
+            sql.write_batch(Req::new(input.clone()))
                 .await
                 .unwrap()
                 .into_inner()
@@ -145,6 +147,45 @@ async fn write_batch_query_and_idempotence() {
         )
     }
 }
+#[test]
+fn legacy_day_tables_support_queries_and_new_writes() {
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("schema.sql")).unwrap();
+    c.execute_batch(
+        "
+        INSERT INTO points VALUES(1,'a'),(2,'b');
+        CREATE TABLE samples_19700101(point INTEGER, ts INTEGER, value REAL, ivalue INTEGER,
+            kind INTEGER, quality INTEGER, server_ts INTEGER, handle INTEGER);
+        CREATE TABLE strings_19700101(point INTEGER, ts INTEGER, value TEXT,
+            quality INTEGER, server_ts INTEGER, handle INTEGER);
+        INSERT INTO samples_19700101 VALUES(1,2,3.5,NULL,1,42,3,88);
+        INSERT INTO strings_19700101 VALUES(2,2,'old',42,3,99);
+    ",
+    )
+    .unwrap();
+    write(&mut c, batch()).unwrap();
+    for buckets in [None, Some(1)] {
+        let rows = query(
+            &c,
+            QueryRequest {
+                end_ms: DAY,
+                buckets,
+                ..request()
+            },
+        )
+        .unwrap()
+        .rows;
+        assert_eq!(rows.len(), if buckets.is_some() { 2 } else { 4 });
+        assert_eq!(
+            rows[rows.len() / 2 - 1].last,
+            sample("a", 2, Value::F64(3.5)).sample
+        );
+        assert_eq!(
+            rows.last().unwrap().last,
+            sample("b", 2, Value::Str("old".into())).sample
+        );
+    }
+}
 #[tokio::test]
 async fn ac_g6_sqlite_schema_comments() {
     let (sql, _dir) = open().await;
@@ -160,6 +201,7 @@ async fn ac_g6_sqlite_schema_comments() {
                 .query_map([], |r| r.get::<_, String>(1))?
             {
                 let col = col?;
+                assert_ne!(col, "handle");
                 assert!(
                     ddl.lines()
                         .any(|l| l.split_whitespace().next() == Some(&col)
