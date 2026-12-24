@@ -13,6 +13,10 @@ use tonic::Status;
 const ID: &str = "octavia.driver.mqtt-sub";
 const WRITE: bool = false;
 const PUSH: bool = true;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> anyhow::Result<()> {
     run()
 }

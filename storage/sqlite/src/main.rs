@@ -304,6 +304,10 @@ fn write(c: &mut Connection, b: Batch) -> anyhow::Result<Ack> {
         persisted_sequence: b.sequence,
     })
 }
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = sidecar::Args::parse();

@@ -2452,6 +2452,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "libmimalloc-sys"
+version = "3.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c332fe7553efa50a4235f786c4d1c4f84c7d22ad125e0d5eeaaaf2bea28bbd2"
+dependencies = [
+ "cc",
+ "rustversion",
+]
+
+[[package]]
 name = "libsqlite3-sys"
 version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2586,6 +2596,16 @@ dependencies = [
  "num_cpus",
  "quanta",
  "sketches-ddsketch",
+]
+
+[[package]]
+name = "mimalloc"
+version = "3.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e946aba5f3f43cc5637f603fb533f7506a17908d3a0a23a9c034892fb6602217"
+dependencies = [
+ "libmimalloc-sys",
+ "rustversion",
 ]
 
 [[package]]
@@ -2861,6 +2881,7 @@ dependencies = [
  "csv",
  "humantime",
  "libc",
+ "mimalloc",
  "octavia-config",
  "reqwest",
  "rmcp",
@@ -2915,6 +2936,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "mimalloc",
  "octavia-sdk",
  "serde_json",
  "sysinfo",
@@ -2931,6 +2953,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "mimalloc",
  "octavia-sdk",
  "serde_json",
  "tokio",
@@ -2947,6 +2970,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "mimalloc",
  "octavia-sdk",
  "rumqttc",
  "rustls 0.23.49",
@@ -2964,6 +2988,7 @@ dependencies = [
  "async-opcua",
  "chrono",
  "clap",
+ "mimalloc",
  "octavia-sdk",
  "serde",
  "serde_json",
@@ -2982,6 +3007,7 @@ dependencies = [
  "clap",
  "csv",
  "humantime",
+ "mimalloc",
  "octavia-sdk",
  "serde_json",
  "tempfile",
@@ -2997,6 +3023,7 @@ dependencies = [
  "anyhow",
  "axum-server",
  "clap",
+ "mimalloc",
  "octavia-mcp",
  "rcgen",
  "rustls 0.23.49",
@@ -3104,6 +3131,7 @@ dependencies = [
  "anyhow",
  "clap",
  "crc32fast",
+ "mimalloc",
  "octavia-config",
  "octavia-sdk",
  "rumqttc",
@@ -3121,6 +3149,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "mimalloc",
  "octavia-sdk",
  "rusqlite",
  "serde_json",

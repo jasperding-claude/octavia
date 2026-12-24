@@ -35,6 +35,8 @@ clippy.expect_used = "warn"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# Avoid retaining 2 MiB pages in small sidecars (M8-15).
+mimalloc = { version = "3.7.3", features = ["no_thp"] }
 prost = "0.14"
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }

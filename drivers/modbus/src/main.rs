@@ -13,6 +13,10 @@ use tonic::Status;
 const ID: &str = "octavia.driver.modbus";
 const WRITE: bool = true;
 const PUSH: bool = false;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> anyhow::Result<()> {
     run()
 }
