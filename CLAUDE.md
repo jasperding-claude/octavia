@@ -11,5 +11,6 @@
 - Claude 负责设计、文档和验收；Codex（`codex exec`）负责写代码、单元测试，并自己运行构建、测试、clippy、fmt 等检查，跑通后再交回。
 - Codex 的规则写在 `AGENTS.md`（Codex 自动读取）：不提交、不改 `docs/` 等文件、交回前必须通过的检查、测试与注释要求、报告格式。任务说明里不必再重复这些，只写本次任务的内容；改分工时两个文件一起改。
 - Claude 根据 Codex 的报告和 PR 上的 CI 结果验收，必要时抽查验收用例，不再自己重跑全部检查。开工前先用 `codex login status` 确认 Codex 已登录。
+- 调用 Codex 时推理强度与 Claude 会话保持一致：每次都用 `codex exec --effort "$CLAUDE_EFFORT" ...`（`CLAUDE_EFFORT` 是 Claude 会话的推理强度，由环境提供）。`--effort` 需要 Codex 0.180.0 及以上，`codex --version` 低于这个版本时先 `npm install -g @openai/codex@latest`。
 
 详细的里程碑工作方式见 `docs/phase1-design.md` 第 12.1 节。

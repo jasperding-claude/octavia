@@ -17,6 +17,7 @@ members = [
     "sinks/mqtt",
     "tests",
     "xtask",
+    "tools/modbus-sim",
 ]
 exclude = ["poc", "processors"]
 
