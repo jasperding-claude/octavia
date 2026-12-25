@@ -14,12 +14,53 @@ const types = {
   '.wasm': 'application/wasm',
 };
 
+async function monitorServer(req, res) {
+  if (req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(': connected\n\n');
+    return;
+  }
+  if (req.method === 'DELETE') return res.writeHead(204).end();
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const { id, method, params } = JSON.parse(body);
+  if (id === undefined) return res.writeHead(202).end();
+  const device = {
+    id: 'Pump42', write: false, stats: { state: 'Online' },
+    points: [{ id: 'p', name: 'Pressure', address: '1', type: 'float', scan: 'a', unit: 'kPa' }],
+  };
+  const tools = {
+    'node.info': { node: 'demo', version: '1', uptime: 1, dataDir: '/', configVersion: 1 },
+    'config.get': { version: 1, doc: { channels: [{ id: 'Line42', devices: [device] }] } },
+    'device.list': [device],
+    'device.get': device,
+  };
+  const resources = {
+    'octavia://node/health': {
+      engine: { rss: 1, cpu: 1, diskFree: 100 },
+      stats: { devices: { Pump42: device.stats } },
+    },
+    'octavia://alarms/active': [],
+    'octavia://devices/Pump42/live?minIntervalMs=250': {
+      p: { value: 37.5, ts: 1700000000000, quality: 192 },
+    },
+  };
+  let result = {};
+  if (method === 'initialize') result = { protocolVersion: params.protocolVersion };
+  if (method === 'tools/call') result = { structuredContent: tools[params.name] };
+  if (method === 'resources/read') {
+    result = { contents: [{ text: JSON.stringify(resources[params.uri]) }] };
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'test' });
+  res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+}
+
 test('c0_03 web console loads', async (t) => {
   let bearer;
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/mcp') {
-      // The browser test only needs an authentication failure.
+      if (req.headers.authorization === 'Bearer monitor') return monitorServer(req, res);
       bearer = req.headers.authorization;
       res.writeHead(401).end();
       return;
@@ -55,10 +96,14 @@ test('c0_03 web console loads', async (t) => {
   const add = button('Add server');
   const save = button('Save');
   async function type(name, value) {
+    // Flutter replaces the semantics node with an input on focus.
     await page.getByRole('textbox', { name }).click();
-    await page.waitForFunction(
-      label => document.activeElement?.getAttribute('aria-label') === label, name);
-
+    const input = page.locator('input:focus, textarea:focus').and(
+      page.getByLabel(name, { exact: true }));
+    await input.waitFor();
+    // Let the initial editing state arrive before entering the text.
+    await page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.press('Control+a');
     await page.keyboard.type(value);
   }
@@ -92,5 +137,19 @@ test('c0_03 web console loads', async (t) => {
     await page.getByText(/commercial edition/).waitFor();
     await page.getByRole('group', { name: /Authentication failed/ }).nth(4).waitFor();
     assert.equal(bearer, undefined);
+  });
+  await t.test('c3_01 open monitor, channel, device and point table', async () => {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.locator('flt-semantics-placeholder').evaluate(el => el.click());
+    await add.click();
+    await type('Display name', 'Demo');
+    await type('Server address', origin);
+    await type('Token', 'monitor');
+    await save.click();
+    await page.getByRole('group', { name: /Demo.*Online/s }).click();
+    await page.getByText(/Line42/).waitFor();
+    await page.getByText(/Pump42/).click();
+    await page.getByRole('checkbox', { name: /Pressure 37\.5 kPa 192/ }).waitFor();
   });
 });

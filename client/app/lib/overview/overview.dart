@@ -262,22 +262,3 @@ class _ServerCard extends ConsumerWidget {
     );
   }
 }
-
-class ServerDetail extends ConsumerWidget {
-  const ServerDetail(this.id, {super.key});
-  final String id;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final server = ref
-        .watch(serversProvider)
-        .value
-        ?.where((s) => s.key == id)
-        .firstOrNull;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(server?.name ?? AppLocalizations.of(context).overview),
-      ),
-      body: Center(child: SelectableText(server?.address ?? '—')),
-    );
-  }
-}

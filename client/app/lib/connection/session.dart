@@ -11,7 +11,14 @@ import 'web_transport.dart';
 enum Status { connecting, online, offline, authFailed, certificateMismatch }
 
 class Snapshot {
-  const Snapshot(this.status, {this.version, this.health, this.alarms});
+  const Snapshot(
+    this.status, {
+    this.version,
+    this.health,
+    this.alarms,
+    this.client,
+  });
+  final McpClient? client;
   final Status status;
   final String? version;
   final Health? health;
@@ -21,7 +28,15 @@ class Snapshot {
 class Health {
   final int online, total, rss, diskFree;
   final num cpu;
-  Health._(this.online, this.total, this.rss, this.diskFree, this.cpu);
+  final Map<String, String> states;
+  Health._(
+    this.online,
+    this.total,
+    this.rss,
+    this.diskFree,
+    this.cpu,
+    this.states,
+  );
   factory Health.parse(Json json) {
     final engine = json['engine'] as Json;
     final devices = json['stats']['devices'] as Json;
@@ -31,6 +46,7 @@ class Health {
       engine['rss'],
       engine['diskFree'],
       engine['cpu'],
+      devices.map((id, d) => MapEntry(id, d['state'] as String)),
     );
   }
 }
@@ -100,7 +116,7 @@ class _Session {
         if (c != client || output.isClosed) return;
         if (state == ConnectionState.reconnecting) {
           generation++;
-          output.add(const Snapshot(Status.offline));
+          output.add(Snapshot(Status.offline, client: c));
         } else if (state == ConnectionState.connected) {
           unawaited(refresh(c, ++generation));
         }
@@ -176,6 +192,7 @@ class _Session {
             version: version,
             health: health,
             alarms: alarms,
+            client: c,
           ),
         );
       }
