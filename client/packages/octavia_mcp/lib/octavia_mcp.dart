@@ -1,4 +1,5 @@
-/// Entry point for an Octavia MCP session.
-class McpClient {
-  // TODO(C1): Implement the transport and session lifecycle.
-}
+export 'src/client.dart';
+export 'src/http.dart';
+export 'src/protocol.dart'
+    hide frame, result, events, backoff, object, parseObject;
+export 'src/tools.dart';
