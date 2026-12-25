@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:octavia_client/main.dart' as client;
@@ -5,6 +6,7 @@ import 'package:octavia_client/main_console.dart' as console;
 import 'package:octavia_client/main_web.dart' as web;
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   for (final (start, title, chinese) in [
     (client.main, 'Octavia client', 'Octavia 客户端'),
     (console.main, 'Octavia console', 'Octavia 本地控制台'),

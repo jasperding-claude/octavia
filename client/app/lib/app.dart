@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'overview/overview.dart';
 import 'l10n/generated/app_localizations.dart';
 
 enum BuildVariant {
@@ -22,7 +23,18 @@ void launch(BuildVariant variant) {
 
 final _routerProvider = Provider.family<GoRouter, BuildVariant>((ref, variant) {
   final router = GoRouter(
-    routes: [GoRoute(path: '/', builder: (_, _) => _Home(variant))],
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => _Home(variant),
+        routes: [
+          GoRoute(
+            path: 'server/:id',
+            builder: (_, state) => ServerDetail(state.pathParameters['id']!),
+          ),
+        ],
+      ),
+    ],
   );
   ref.onDispose(router.dispose);
   return router;
@@ -63,12 +75,13 @@ class _Home extends StatelessWidget {
     final strings = AppLocalizations.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final theme = Theme.of(context);
-    final content = Center(
-      child: Text(
-        variant.title(strings),
-        style: theme.textTheme.headlineMedium,
-        textAlign: TextAlign.center,
-      ),
+    final content = Overview(
+      variant.title(strings),
+      columns: width < Breakpoints.medium
+          ? 1
+          : width < Breakpoints.expanded
+          ? 2
+          : 3,
     );
     return Scaffold(
       body: SafeArea(
@@ -78,7 +91,7 @@ class _Home extends StatelessWidget {
                 children: [
                   Container(
                     key: const ValueKey('sidebar'),
-                    width: width < Breakpoints.expanded ? 80 : 240,
+                    width: width < Breakpoints.expanded ? 64 : 168,
                     color: theme.colorScheme.surfaceContainer,
                     alignment: Alignment.topCenter,
                     padding: const EdgeInsets.symmetric(vertical: 24),
