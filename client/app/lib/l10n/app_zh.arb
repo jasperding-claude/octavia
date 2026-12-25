@@ -1,0 +1,7 @@
+{
+  "@@locale": "zh",
+  "client": "Octavia 客户端",
+  "console": "Octavia 本地控制台",
+  "webConsole": "Octavia Web 控制台",
+  "overview": "概览"
+}

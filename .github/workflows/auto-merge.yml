@@ -3,13 +3,13 @@ name: Auto-merge labeled PRs
 # 按创建顺序合并带 auto-merge 标签且 CI 通过的 PR，再删除已合并 PR 的分支。
 # 前面的 PR 没合并（CI 未通过、CI 未跑完、有冲突、草稿），后面的都不合并。
 # 不用定时任务，由事件触发：
-#   - CI 跑完时（主要路径：CI 验证通过后立即合并）；
+#   - CI 或 Client（客户端）工作流跑完时（主要路径：检查通过后立即合并；两者都要跑完）；
 #   - PR 打上标签时（CI 先通过、后打标签的情况）；
 #   - PR 去掉标签、关闭或从草稿转为就绪时（排在前面挡路的 PR 让开后，继续合并后面的）；
 #   - 也可以在 Actions 页面手动触发。
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Client]
     types: [completed]
   # 只读取 PR 信息、调用 API，不检出也不运行 PR 的代码
   pull_request_target:
