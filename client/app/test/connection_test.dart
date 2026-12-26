@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -67,10 +70,15 @@ void main() {
     },
   );
 
-  Future<ProviderContainer> mount(WidgetTester tester) async {
+  Future<ProviderContainer> mount(
+    WidgetTester tester, {
+    CredentialStore? credentials,
+  }) async {
     final container = ProviderContainer(
       overrides: [
-        credentialsProvider.overrideWithValue(SessionCredentials()),
+        credentialsProvider.overrideWithValue(
+          credentials ?? SessionCredentials(),
+        ),
         sessionProvider.overrideWith(
           (ref, address) => Stream.value(
             Snapshot(
@@ -92,6 +100,43 @@ void main() {
     await tester.pumpAndSettle();
     return container;
   }
+
+  testWidgets('c2_01 secure write timeout leaves the form usable', (
+    tester,
+  ) async {
+    const channel = MethodChannel(
+      'plugins.it_nomads.com/flutter_secure_storage',
+    );
+    final pending = Completer<void>();
+    var writes = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'write' && ++writes == 1) await pending.future;
+      return null;
+    });
+    final container = await mount(tester, credentials: SecureCredentials());
+    await tester.tap(find.text('Add server'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Test');
+    await tester.enterText(fields.at(1), 'https://n1.example:443');
+    await tester.enterText(fields.at(2), 'secret');
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    expect(writes, 1);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Storage timed out. Please try again.'), findsOneWidget);
+    expect(container.read(serversProvider).requireValue, isEmpty);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(writes, 2);
+    expect(find.byType(AlertDialog), findsNothing);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(container.read(serversProvider).requireValue, hasLength(1));
+  });
 
   testWidgets('c2_01 empty add edit select c2_05 delete token', (tester) async {
     final container = await mount(tester);

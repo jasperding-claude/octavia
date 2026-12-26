@@ -20,6 +20,7 @@
   "limit": "开源版最多支持 5 台服务端。添加更多服务端需要商业版。",
   "save": "保存",
   "cancel": "取消",
+  "storageTimeout": "访问存储超时，请重试。",
   "storageError": "无法访问服务端设置或凭据。",
   "connecting": "连接中",
   "online": "在线",
