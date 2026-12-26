@@ -2,20 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:octavia_mcp/octavia_mcp.dart';
 
+import '../connection/roles.dart';
 import '../events/events.dart';
 import '../history/range.dart';
 import '../l10n/generated/app_localizations.dart';
-
-// E1 can resolve this per connection with auth.whoami.
-final roleCapabilityProvider = Provider.autoDispose
-    .family<AlarmCapability, McpClient>((_, client) => const AlarmCapability());
-
-class AlarmCapability {
-  const AlarmCapability();
-  bool get showActions => true;
-  bool denied(Object e) =>
-      e is ToolException && e.message.contains('insufficient role');
-}
 
 typedef Rule = ({String severity, String? message, num limit});
 

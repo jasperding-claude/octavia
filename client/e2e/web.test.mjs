@@ -45,7 +45,14 @@ async function monitorServer(req, res) {
       && e.ts >= args.from && e.ts < args.to),
     'history.query': [{ point: 'p', value: 37.5, ts: args.from, quality: 192 }],
     'node.info': { node: 'demo', version: '1', uptime: 1, dataDir: '/', configVersion: 1 },
-    'config.get': { version: 1, doc: { channels: [{ id: 'Line42', devices: [device] }] } },
+    'config.validate': { valid: true },
+    'config.history': [2, 1].map(version => ({
+      version, author: 'WebEngineer', message: 'config.apply',
+      time: { secs_since_epoch: 1700000000, nanos_since_epoch: 0 },
+    })),
+    'config.diff': args.from === 1 && args.to === 2
+      ? { changes: [{ entity: 'Device', id: 'Pump42', kind: 'Added' }] } : undefined,
+    'config.get': { version: 2, doc: { channels: [{ id: 'Line42', devices: [device] }] } },
     'device.list': [device],
     'device.get': device,
   };
@@ -196,5 +203,15 @@ test('c0_03 web console loads', async (t) => {
     assert.equal(file.suggestedFilename(), 'history.csv');
     assert.match(await readFile(await file.path(), 'utf8'),
       /^point,ts,value,quality\r\n"p",\d+,37\.5,192\r\n$/);
+  });
+  await t.test('c5_01 view YAML, version history and diff', async () => {
+    await page.getByRole('tab', { name: 'Configuration' }).click();
+    await page.getByText(/Current configuration · v2/).waitFor();
+    await page.getByText(/channels:.*Line42/s).waitFor();
+    await page.getByText('Version history').waitFor();
+    await page.getByRole('group', { name: /v1 · WebEngineer/ }).waitFor();
+    await button('Compare').click();
+    await page.getByText(/\+ Device Pump42/).waitFor();
+    await button('Close').click();
   });
 });

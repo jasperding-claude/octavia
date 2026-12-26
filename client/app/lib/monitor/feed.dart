@@ -4,21 +4,16 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:octavia_mcp/octavia_mcp.dart';
 
+import '../connection/roles.dart';
+
 typedef Catalog = ({Map<String, List<Device>> channels, bool canWrite});
 
 Future<Catalog> loadCatalog(McpClient client) async {
   final doc = (await client.configGet()).doc;
   final devices = {for (final d in await client.deviceList()) d.id: d};
-  var canWrite = false;
-  if (devices.values.any((d) => d.write)) {
-    // tools/list is unfiltered. This read-only tool has the same Engineer
-    // threshold as point.write. Fail closed on denial or validation failure.
-    try {
-      canWrite = await client.configValidate(doc);
-    } on McpException {
-      canWrite = false;
-    }
-  }
+  final canWrite =
+      devices.values.any((d) => d.write) &&
+      await RoleCapability(client).isEngineer(doc);
   return (
     channels: {
       for (final channel in doc['channels'] as List)

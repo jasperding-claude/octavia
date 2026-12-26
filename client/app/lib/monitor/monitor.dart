@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:octavia_mcp/octavia_mcp.dart' hide ConnectionState;
 
 import '../alarms/alarms.dart';
+import '../config/config.dart';
 import '../events/events.dart';
 import '../history/history.dart';
 import '../app.dart';
@@ -59,8 +60,11 @@ class ServerDetail extends ConsumerWidget {
       ('history', Icons.history, l.history),
       ('alarms', Icons.notifications_outlined, l.alarmCenter),
       ('events', Icons.list_alt, l.events),
+      ('config', Icons.settings_outlined, l.configuration),
     ];
-    final index = destinations.indexWhere((d) => d.$1 == section).clamp(0, 3);
+    final index = destinations
+        .indexWhere((d) => d.$1 == section)
+        .clamp(0, destinations.length - 1);
     void navigate(int i) =>
         context.go('/server/$id?view=${destinations[i].$1}');
     final width = MediaQuery.sizeOf(context).width;
@@ -91,7 +95,8 @@ class ServerDetail extends ConsumerWidget {
                           .select((s) => s.value?.active ?? const <Alarm>[]),
                     ),
                   ),
-                  _ => Events(client),
+                  3 => Events(client),
+                  _ => ConfigView(client),
                 },
               ),
             ),
