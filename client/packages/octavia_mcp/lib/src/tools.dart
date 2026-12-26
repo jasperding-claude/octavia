@@ -123,6 +123,22 @@ PluginProcess _process(Json p) => (
   metrics: rows(p['metrics']),
 );
 
+/// Shared wire format of alarm.list and octavia://alarms/active.
+List<Alarm> decodeAlarms(Object? v) => rows(v)
+    .map(
+      (r) => (
+        id: r['id'] as String,
+        state: r['state'] as String,
+        since: r['since'] as int,
+        value: r['value'] as num?,
+        ackedBy: r['acked_by'] as String?,
+        ackedAt: r['acked_at'] as int?,
+        shelvedUntil: r['shelved_until'] as int?,
+        shelvedBy: r['shelved_by'] as String?,
+      ),
+    )
+    .toList();
+
 /// Times in tool arguments and samples are Unix milliseconds.
 extension OctaviaTools on ToolCaller {
   Future<T> _invoke<T>(
@@ -221,24 +237,7 @@ extension OctaviaTools on ToolCaller {
         )
         .toList(),
   );
-  Future<List<Alarm>> alarmList() => _invoke(
-    'alarm.list',
-    {},
-    (v) => rows(v)
-        .map(
-          (r) => (
-            id: r['id'] as String,
-            state: r['state'] as String,
-            since: r['since'] as int,
-            value: r['value'] as num?,
-            ackedBy: r['acked_by'] as String?,
-            ackedAt: r['acked_at'] as int?,
-            shelvedUntil: r['shelved_until'] as int?,
-            shelvedBy: r['shelved_by'] as String?,
-          ),
-        )
-        .toList(),
-  );
+  Future<List<Alarm>> alarmList() => _invoke('alarm.list', {}, decodeAlarms);
   Future<bool> alarmAck(String id) => _ok('alarm.ack', {'id': id});
   Future<bool> alarmShelve(String id, {int? until, String? duration}) {
     if ((until == null) == (duration == null)) {

@@ -239,20 +239,25 @@ class _ServerCard extends ConsumerWidget {
                         ),
                 ),
               ])
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(name, style: theme.textTheme.bodyMedium),
-                      ),
-                      Flexible(
-                        child: Text(
-                          value ?? '—',
-                          style: theme.textTheme.titleSmall,
+                InkWell(
+                  onTap: name == l.alarms
+                      ? () => context.go('/server/${server.key}?view=alarms')
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(name, style: theme.textTheme.bodyMedium),
                         ),
-                      ),
-                    ],
+                        Flexible(
+                          child: Text(
+                            value ?? '—',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
             ],

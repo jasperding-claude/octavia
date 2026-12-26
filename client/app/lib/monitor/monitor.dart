@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:octavia_mcp/octavia_mcp.dart' hide ConnectionState;
 
+import '../alarms/alarms.dart';
+import '../events/events.dart';
+import '../history/history.dart';
 import '../app.dart';
 import '../connection/servers.dart';
 import '../connection/session.dart';
@@ -13,8 +17,8 @@ import 'table.dart';
 import 'trend.dart';
 
 class ServerDetail extends ConsumerWidget {
-  const ServerDetail(this.id, {super.key});
-  final String id;
+  const ServerDetail(this.id, {this.section = 'monitor', super.key});
+  final String id, section;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final server = ref
@@ -50,12 +54,80 @@ class ServerDetail extends ConsumerWidget {
         ),
       );
     }
-    return Monitor(
-      client,
-      server!.name,
-      address: server.address,
-      offline: snapshot?.status == Status.offline,
-      key: ObjectKey(client),
+    final destinations = [
+      ('monitor', Icons.monitor_heart_outlined, l.monitor),
+      ('history', Icons.history, l.history),
+      ('alarms', Icons.notifications_outlined, l.alarmCenter),
+      ('events', Icons.list_alt, l.events),
+    ];
+    final index = destinations.indexWhere((d) => d.$1 == section).clamp(0, 3);
+    void navigate(int i) =>
+        context.go('/server/$id?view=${destinations[i].$1}');
+    final width = MediaQuery.sizeOf(context).width;
+    final phone = width < Breakpoints.medium;
+    final offline = snapshot?.status == Status.offline;
+    final page = index == 0
+        ? Monitor(
+            client,
+            server!.name,
+            address: server.address,
+            offline: offline,
+            key: ObjectKey(client),
+          )
+        : Scaffold(
+            appBar: AppBar(
+              title: Text('${server!.name} · ${destinations[index].$3}'),
+              actions: [if (offline) Text(l.offline)],
+            ),
+            body: SafeArea(
+              child: KeyedSubtree(
+                key: ObjectKey(client),
+                child: switch (index) {
+                  1 => History(client),
+                  2 => AlarmCenter(
+                    client,
+                    ref.watch(
+                      sessionProvider(server.address)
+                          .select((s) => s.value?.active ?? const <Alarm>[]),
+                    ),
+                  ),
+                  _ => Events(client),
+                },
+              ),
+            ),
+          );
+    return Scaffold(
+      bottomNavigationBar: phone
+          ? NavigationBar(
+              selectedIndex: index,
+              onDestinationSelected: navigate,
+              destinations: [
+                for (final d in destinations)
+                  NavigationDestination(icon: Icon(d.$2), label: d.$3),
+              ],
+            )
+          : null,
+      body: phone
+          ? page
+          : Row(
+              children: [
+                NavigationRail(
+                  extended: width >= Breakpoints.expanded,
+                  minExtendedWidth: 160,
+                  selectedIndex: index,
+                  onDestinationSelected: navigate,
+                  destinations: [
+                    for (final d in destinations)
+                      NavigationRailDestination(
+                        icon: Icon(d.$2),
+                        label: Text(d.$3),
+                      ),
+                  ],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: page),
+              ],
+            ),
     );
   }
 }
