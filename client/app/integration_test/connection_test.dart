@@ -68,14 +68,31 @@ void main() {
       addTearDown(() => credentials.delete(Server('', address).key));
     }
 
-    cleanup(addresses.first);
-    await tester.tap(find.text(strings.addServer));
-    await tester.pumpAndSettle();
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'Engine 0');
-    await tester.enterText(fields.at(1), addresses.first);
-    await tester.enterText(fields.at(2), first.token);
-    await tester.tap(find.text(strings.save));
+    // Integration tests use the platform keyboard by default. Register the
+    // test keyboard so enterText sends the active client ID even without asserts.
+    tester.testTextInput.register();
+    addTearDown(tester.testTextInput.unregister);
+
+    Future<void> addServer(int index, String address, String token) async {
+      cleanup(address);
+      await tester.tap(find.text(strings.addServer));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'Engine $index');
+      await tester.enterText(fields.at(1), address);
+      await tester.enterText(fields.at(2), token);
+      expect(
+        tester
+            .widgetList<TextField>(fields)
+            .every((f) => f.controller!.text.isNotEmpty),
+        isTrue,
+        reason: 'Test input did not reach all three server fields',
+      );
+      await tester.tap(find.text(strings.save));
+      await until(() => find.byType(AlertDialog).evaluate().isEmpty);
+    }
+
+    await addServer(0, addresses.first, first.token);
     await until(() => find.text(strings.online).evaluate().isNotEmpty);
     final file = File(
       '${(await getApplicationSupportDirectory()).path}/shared_preferences.json',
@@ -103,10 +120,7 @@ void main() {
     watch.reset();
     for (final engine in engines) {
       final address = 'http://127.0.0.1:${engine.port}';
-      cleanup(address);
-      await container
-          .read(serversProvider.notifier)
-          .add('Engine ${addresses.length}', address, engine.token);
+      await addServer(addresses.length, address, engine.token);
       addresses.add(address);
     }
     await until(() => find.text(strings.online).evaluate().length == 5);

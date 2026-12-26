@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,7 +22,8 @@ class _EditorState extends ConsumerState<_Editor> {
   final form = GlobalKey<FormState>();
   late final name = TextEditingController(text: widget.server?.name);
   final address = TextEditingController(), token = TextEditingController();
-  bool busy = false, error = false;
+  bool busy = false;
+  Object? error;
   @override
   void dispose() {
     name.dispose();
@@ -31,7 +34,10 @@ class _EditorState extends ConsumerState<_Editor> {
 
   Future<void> save() async {
     if (busy || !form.currentState!.validate()) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      error = null;
+    });
     final servers = ref.read(serversProvider.notifier);
     final server = widget.server;
     try {
@@ -44,11 +50,11 @@ class _EditorState extends ConsumerState<_Editor> {
         }
       }
       if (mounted) Navigator.pop(context);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
-          error = true;
+          error = e;
         });
       }
     }
@@ -115,9 +121,9 @@ class _EditorState extends ConsumerState<_Editor> {
                 onFieldSubmitted: (_) => save(),
               ),
               if (kIsWeb) Text(l.webToken),
-              if (error)
+              if (error != null)
                 Text(
-                  l.storageError,
+                  error is TimeoutException ? l.storageTimeout : l.storageError,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
             ],

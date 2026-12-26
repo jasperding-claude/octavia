@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const _storageTimeout = Duration(seconds: 10);
+
 abstract interface class CredentialStore {
   Future<String?> read(String key);
   Future<void> write(String key, String token);
@@ -14,12 +16,14 @@ abstract interface class CredentialStore {
 class SecureCredentials implements CredentialStore {
   final _storage = const FlutterSecureStorage();
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) =>
+      _storage.read(key: key).timeout(_storageTimeout);
   @override
   Future<void> write(String key, String token) =>
-      _storage.write(key: key, value: token);
+      _storage.write(key: key, value: token).timeout(_storageTimeout);
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) =>
+      _storage.delete(key: key).timeout(_storageTimeout);
 }
 
 class SessionCredentials implements CredentialStore {
@@ -112,7 +116,9 @@ class Servers extends AsyncNotifier<List<Server>> {
   }
 
   Future<void> _save(List<Server> next) async {
-    if (!await _prefs.setString(storageKey, jsonEncode(next))) {
+    if (!await _prefs
+        .setString(storageKey, jsonEncode(next))
+        .timeout(_storageTimeout)) {
       throw StateError('Storage failed');
     }
     if (ref.mounted) state = AsyncData(next);

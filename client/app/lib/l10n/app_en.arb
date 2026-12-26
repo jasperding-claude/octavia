@@ -20,6 +20,7 @@
   "limit": "The open-source edition supports 5 servers. For more, use the commercial edition.",
   "save": "Save",
   "cancel": "Cancel",
+  "storageTimeout": "Storage timed out. Please try again.",
   "storageError": "Could not access server settings or credentials.",
   "connecting": "Connecting",
   "online": "Online",
