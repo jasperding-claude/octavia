@@ -16,6 +16,7 @@ class Snapshot {
     this.version,
     this.health,
     this.alarms,
+    this.active = const [],
     this.client,
   });
   final McpClient? client;
@@ -23,6 +24,7 @@ class Snapshot {
   final String? version;
   final Health? health;
   final int? alarms;
+  final List<Alarm> active;
 }
 
 class Health {
@@ -82,7 +84,7 @@ class _Session {
   static const healthUri = 'octavia://node/health',
       alarmUri = 'octavia://alarms/active';
   Health? health;
-  int? alarms;
+  List<Alarm>? alarms;
   String? version;
   String? pin;
   void dispose() {
@@ -183,7 +185,7 @@ class _Session {
       if (uri == healthUri) {
         health = Health.parse(value);
       } else {
-        alarms = (value as List).length;
+        alarms = decodeAlarms(value);
       }
       if (health != null && alarms != null) {
         output.add(
@@ -191,7 +193,8 @@ class _Session {
             Status.online,
             version: version,
             health: health,
-            alarms: alarms,
+            alarms: alarms!.length,
+            active: alarms!,
             client: c,
           ),
         );

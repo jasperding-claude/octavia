@@ -29,7 +29,21 @@ async function monitorServer(req, res) {
     id: 'Pump42', write: false, stats: { state: 'Online' },
     points: [{ id: 'p', name: 'Pressure', address: '1', type: 'float', scan: 'a', unit: 'kPa' }],
   };
+  const args = params?.arguments ?? {};
+  const now = Date.now() - 5000;
+  const events = [
+    { id: '1', ts: now, kind: 'Alarm', source: 'p', severity: 'Major',
+      payload: { alarmId: 'p/H', action: 'transition', newState: 'Active', message: 'Alarm raised' } },
+    { id: '2', ts: now - 7200000, kind: 'Alarm', source: 'p', severity: 'Major',
+      payload: { alarmId: 'p/H', action: 'ack', newState: 'Acknowledged', message: 'Older alarm' } },
+    { id: '3', ts: now, kind: 'Audit', source: 'Shift42', severity: 'Info',
+      payload: { tool: 'alarm.ack', args: { id: 'p/H' }, result: 'ok' } },
+  ];
+  device.points[0].pipeline = [{ use: 'alarm', h: 30, severityH: 'Major', message: 'Pressure high' }];
   const tools = {
+    'events.query': events.filter(e => (!args.kind || args.kind === e.kind)
+      && e.ts >= args.from && e.ts < args.to),
+    'history.query': [{ point: 'p', value: 37.5, ts: args.from, quality: 192 }],
     'node.info': { node: 'demo', version: '1', uptime: 1, dataDir: '/', configVersion: 1 },
     'config.get': { version: 1, doc: { channels: [{ id: 'Line42', devices: [device] }] } },
     'device.list': [device],
@@ -40,7 +54,7 @@ async function monitorServer(req, res) {
       engine: { rss: 1, cpu: 1, diskFree: 100 },
       stats: { devices: { Pump42: device.stats } },
     },
-    'octavia://alarms/active': [],
+    'octavia://alarms/active': [{ id: 'p/H', state: 'Active', since: now, value: 37.5 }],
     'octavia://devices/Pump42/live?minIntervalMs=250': {
       p: { value: 37.5, ts: 1700000000000, quality: 192 },
     },
@@ -151,5 +165,36 @@ test('c0_03 web console loads', async (t) => {
     await page.getByText(/Line42/).waitFor();
     await page.getByText(/Pump42/).click();
     await page.getByRole('checkbox', { name: /Pressure 37\.5 kPa 192/ }).waitFor();
+  });
+  await t.test('c4_03 live alarms and c4_04 alarm history range', async () => {
+    await page.getByRole('tab', { name: 'Alarms' }).click();
+    await page.getByRole('heading', { name: /Demo · Alarms/ }).waitFor();
+    await page.getByRole('group', { name: /Major.*Pressure high/ }).waitFor();
+    await button('Alarm history').click();
+    await page.getByText(/Older alarm/).waitFor();
+    await button('1 h').click();
+    await page.getByText(/Older alarm/).waitFor({ state: 'hidden' });
+    await page.getByText(/Alarm raised/).waitFor();
+    assert.equal(await page.getByText(/Shift42/).count(), 0);
+  });
+  await t.test('c4_04 filter to audit and inspect caller and arguments', async () => {
+    await page.getByRole('tab', { name: 'Events' }).click();
+    await page.getByText(/Alarm raised/).waitFor();
+    await button('All types').click();
+    await page.getByRole('menuitem', { name: 'Audit' }).click();
+    await page.getByText(/Alarm raised/).waitFor({ state: 'hidden' });
+    await page.getByText(/Shift42.*alarm.ack.*p\/H/s).waitFor();
+  });
+  await t.test('c4_01 select point and c4_02 download raw CSV', async () => {
+    await page.getByRole('tab', { name: 'History' }).click();
+    await button('1 h').click();
+    await page.getByRole('button', { name: /Line42.*Pump42/ }).click();
+    await page.getByRole('checkbox', { name: /Pressure/ }).click();
+    const download = page.waitForEvent('download');
+    await button('Export CSV').click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), 'history.csv');
+    assert.match(await readFile(await file.path(), 'utf8'),
+      /^point,ts,value,quality\r\n"p",\d+,37\.5,192\r\n$/);
   });
 });

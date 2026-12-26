@@ -20,10 +20,31 @@ int _now() => DateTime.now().millisecondsSinceEpoch;
 
 class TrendData extends ChangeNotifier {
   TrendData(Iterable<String> ids, this.minutes)
-    : series = {for (final id in ids) id: ListQueue<Datum>()};
+    : _fixedSpan = null,
+      series = {for (final id in ids) id: ListQueue<Datum>()};
   final Map<String, ListQueue<Datum>> series;
   final int minutes;
-  int get duration => minutes * 60000;
+  final int? _fixedSpan;
+  int get duration => _fixedSpan ?? minutes * 60000;
+  TrendData.history(
+    Iterable<String> ids,
+    int from,
+    int to,
+    List<HistoryRow> rows,
+  ) : series = {for (final id in ids) id: ListQueue<Datum>()},
+      minutes = 0,
+      _fixedSpan = to - from {
+    end = to;
+    for (final row in rows) {
+      final values = series[row.point]!;
+      // Put the extrema at the bucket's last timestamp. Their original
+      // timestamps aren't available in the aggregate response.
+      for (final v in [row.min, row.max, row.avg, row.value]) {
+        final y = _number(v);
+        if (y != null) values.add((ts: row.ts, y: y));
+      }
+    }
+  }
   int end = _now();
   double zoom = 1, offset = 0;
   int get span => (duration / zoom).round();
@@ -76,7 +97,7 @@ class TrendData extends ChangeNotifier {
   }
 }
 
-const _colors = [
+const trendColors = [
   Colors.blue,
   Colors.orange,
   Colors.teal,
@@ -178,7 +199,7 @@ class _TrendState extends State<Trend> {
                             padding: const EdgeInsets.symmetric(horizontal: 6),
                             child: Row(
                               children: [
-                                Icon(Icons.show_chart, color: _colors[i]),
+                                Icon(Icons.show_chart, color: trendColors[i]),
                                 Text(id),
                               ],
                             ),
@@ -340,7 +361,7 @@ class TrendPainter extends CustomPainter {
       if (trace.isEmpty) continue;
       final path = Path();
       final paint = Paint()
-        ..color = _colors[i]
+        ..color = trendColors[i]
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0; // Device-pixel hairline, even for dense curves.
       for (final (j, v) in trace.indexed) {

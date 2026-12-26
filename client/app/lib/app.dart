@@ -31,7 +31,10 @@ final _routerProvider = Provider.family<GoRouter, BuildVariant>((ref, variant) {
         routes: [
           GoRoute(
             path: 'server/:id',
-            builder: (_, state) => ServerDetail(state.pathParameters['id']!),
+            builder: (_, state) => ServerDetail(
+              state.pathParameters['id']!,
+              section: state.uri.queryParameters['view'] ?? 'monitor',
+            ),
           ),
         ],
       ),
