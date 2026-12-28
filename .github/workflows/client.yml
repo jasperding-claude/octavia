@@ -193,6 +193,9 @@ jobs:
         with:
           install_args: flutter
       - name: C3 profile performance on macOS (GPU)
+        # bash -eo pipefail: without pipefail a failed flutter drive piped into
+        # tee would still report success.
+        shell: bash
         run: |
           flutter pub get
           flutter drive --profile -d macos --driver=test_driver/integration_test.dart --target=integration_test/performance_test.dart 2>&1 | tee "$RUNNER_TEMP/perf.log"
