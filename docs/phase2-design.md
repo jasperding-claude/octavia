@@ -65,7 +65,7 @@ client/
 - Flutter 版本由 `mise.toml` 固定（阶段 1 设计第 2 节已约定在这里加 Flutter）。纯 Dart 包 `octavia_mcp` 不依赖 Flutter，可以单独测试，也给以后的命令行或脚本用。
 - 依赖选择：状态管理用 Riverpod；路由用 go_router；凭据存储用 flutter_secure_storage（桌面、移动端），Web 构建不保存凭据；图表自己用 `CustomPainter` 画（高频趋势需要控制重绘，避免第三方图表库的性能和授权问题，Syncfusion 是商业授权）。服务端清单（不含令牌）用 shared_preferences 保存；Web 构建的传输层用 http 包（C1 的原生传输依赖 `dart:io`）。平台插件只用这几个，便于以后适配鸿蒙。
 - 检查：`dart format --set-exit-if-changed`、`flutter analyze`（零警告）、`flutter test`、集成测试、Playwright（Web）。这些写进 `AGENTS.md` 的交回前检查，进 CI。
-- 系统依赖：Linux 桌面构建需要 clang、CMake、Ninja、pkg-config 和 GTK 3 开发包（Ubuntu 上 `apt-get install clang cmake ninja-build pkg-config libgtk-3-dev`），属于系统包，不归 mise 管。Playwright 用环境里预装的 Chromium。
+- 系统依赖：Linux 桌面构建需要 clang、pkg-config、GTK 3 和 libsecret 开发包（Ubuntu 上 `apt-get install clang pkg-config libgtk-3-dev libsecret-1-dev`），属于系统包，不归 mise 管；CMake、Ninja 和 Android 构建用的 Java 17 由 `mise.toml` 固定。Playwright 用环境里预装的 Chromium。
 - 构建平台：Linux 桌面与 Web 在开发容器里就能构建和测试；Windows、macOS、Android、iOS 的构建与测试依赖 CI 的对应运行器（macOS 与 iOS 需要 macOS 运行器）。GitHub Actions 恢复前，这四个平台只能写代码，不能验收。
 
 ## 3. Dart MCP 客户端库（octavia_mcp）

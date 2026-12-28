@@ -7,7 +7,7 @@
 
 ## 开发
 
-安装 mise 后，在仓库根目录执行以下命令。mise 按 `mise.toml` 安装 .NET SDK、Python、Node 和 Flutter，按 `rust-toolchain.toml` 安装 Rust 工具链及 Wasm 目标（没有 rustup 时会自动装上）。构建脚本自带 protoc。把 `~/.local/share/mise/shims` 加到 `PATH`（或在 shell 里 `mise activate`），之后 `dotnet`、`python`、`node` 用的就是 `mise.toml` 固定的版本。
+安装 mise 后，在仓库根目录执行以下命令。mise 按 `mise.toml` 安装 .NET SDK、Python、Node、Flutter、Java、CMake 和 Ninja，按 `rust-toolchain.toml` 安装 Rust 工具链及 Wasm 目标（没有 rustup 时会自动装上）。构建脚本自带 protoc。把 `~/.local/share/mise/shims` 加到 `PATH`（或在 shell 里 `mise activate`），之后 `dotnet`、`python`、`node` 用的就是 `mise.toml` 固定的版本。
 
 ```sh
 mise trust && mise install
@@ -26,7 +26,7 @@ cargo test --workspace
 
 ## Client
 
-在仓库根目录运行以下命令。Ubuntu 需要 `clang cmake ninja-build pkg-config libgtk-3-dev xvfb xauth`。Web 测试默认使用 Playwright 1.63 配套的 Chromium，已安装 Google Chrome 时也可用 `PLAYWRIGHT_CHANNEL=chrome npm test`。
+在仓库根目录运行以下命令。Ubuntu 需要 `clang pkg-config libgtk-3-dev libsecret-1-dev xvfb xauth`。Web 测试默认使用 Playwright 1.63 配套的 Chromium，已安装 Google Chrome 时也可用 `PLAYWRIGHT_CHANNEL=chrome npm test`。
 
 ```bash
 mise trust && mise install
