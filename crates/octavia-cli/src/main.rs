@@ -498,7 +498,26 @@ fn windows_service_definition(
         restart_delays_ms: [2_000, 2_000, 10_000],
     })
 }
+
+fn require_systemd(dir: &Path) -> Result<()> {
+    anyhow::ensure!(
+        dir.exists(),
+        "service management needs systemd, which is not running on this host"
+    );
+    Ok(())
+}
+
+// Integration tests probe a fixture before any privilege checks on every platform.
+// Even an existing fixture must never enable real systemctl or sc.exe operations.
+fn probe_service_for_test(dir: &Path) -> Result<()> {
+    require_systemd(dir)?;
+    bail!("service operations disabled by OCTAVIA_SERVICE_SYSTEMD_DIR")
+}
+
 fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Result<()> {
+    if let Some(dir) = std::env::var_os("OCTAVIA_SERVICE_SYSTEMD_DIR") {
+        return probe_service_for_test(Path::new(&dir));
+    }
     #[cfg(unix)]
     {
         use std::fs;
@@ -520,9 +539,7 @@ fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Res
                 bail!("service install requires root")
             }
         }
-        if !Path::new("/run/systemd/system").exists() {
-            bail!("service not available until M10: systemd is not running")
-        }
+        require_systemd(Path::new("/run/systemd/system"))?;
         match action {
             "install" => {
                 if !install_dir.is_absolute() {
@@ -702,6 +719,20 @@ mod tests {
         assert!(timestamp("2026-12-01T00:00:00Z").is_ok());
         assert!(timestamp("invalid").is_err());
     }
+    #[test]
+    fn ac_m7_09_systemd_dir_override() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let missing = dir.join("Cargo.toml").join("systemd");
+        assert!(probe_service_for_test(&missing)
+            .unwrap_err()
+            .to_string()
+            .contains("systemd, which is not running"));
+        assert!(probe_service_for_test(dir)
+            .unwrap_err()
+            .to_string()
+            .contains("service operations disabled"));
+    }
+
     #[test]
     fn ac_m10_02_unit_definition() {
         #[cfg(unix)]
