@@ -29,7 +29,7 @@ concurrency:
 jobs:
   # 作业名会作为检查出现在 PR 上（打标签触发时），判定 CI 时要排除它自己
   auto-merge:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, octavia]
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
