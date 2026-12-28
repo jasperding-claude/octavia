@@ -90,6 +90,18 @@ jobs:
 
       - run: rustup show active-toolchain
 
+      - name: Repair an interrupted .NET install
+        if: runner.os == 'Linux'
+        # A cancelled run can stop dotnet-install half way: the SDK folder is
+        # there but the dotnet host is not, and mise then reports "already
+        # installed" and fails on every later run. Only mise's own .NET folders
+        # in the runner user's home are removed; mise reinstalls them next.
+        run: |
+          root="$HOME/.local/share/mise/dotnet-root"
+          if [ -d "$root" ] && [ ! -x "$root/dotnet" ]; then
+            echo "::warning::Removing incomplete mise .NET install at $root"
+            rm -rf "$root" "$HOME/.local/share/mise/installs/dotnet"
+          fi
       - name: .NET and CMake from mise.toml
         if: runner.os == 'Linux'
         uses: jdx/mise-action@v2
