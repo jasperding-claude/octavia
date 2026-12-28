@@ -1,5 +1,6 @@
 name: Client
 
+# 自托管 runner 分工见 docs/ci-self-hosted.md。
 on:
   workflow_dispatch:
   pull_request:
@@ -15,24 +16,45 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, octavia]
     defaults:
       run:
         working-directory: client/app
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.4'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install Linux build and test dependencies
+      - name: Self-hosted setup (PATH, disk guard, prerequisites)
+        working-directory: .
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev xvfb xauth
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "/usr/sbin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
+          df -h "$GITHUB_WORKSPACE"
+          avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
+          if [ "$avail" -lt 15 ]; then
+            echo "Only ${avail} GB free, removing build outputs"
+            rm -rf target client/app/build
+            df -h "$GITHUB_WORKSPACE"
+          fi
+          missing=()
+          for c in rustup clang cmake ninja pkg-config xvfb-run dbus-run-session gnome-keyring-daemon; do
+            command -v "$c" >/dev/null || missing+=("$c")
+          done
+          for p in gtk+-3.0 libsecret-1; do
+            pkg-config --exists "$p" 2>/dev/null || missing+=("$p (dev package)")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing prerequisites on this runner: ${missing[*]} (see docs/ci-self-hosted.md 3.1)"
+            exit 1
+          fi
+      - name: Flutter and Node from mise.toml
+        uses: jdx/mise-action@v2
+        with:
+          install_args: flutter node
       - name: Check Dart package
         working-directory: client/packages/octavia_mcp
         run: |
@@ -47,16 +69,28 @@ jobs:
           dart format --set-exit-if-changed .
           flutter analyze
           flutter test
-          xvfb-run -a flutter test integration_test -d linux
+      - name: Engine package for real-engine integration tests
+        working-directory: .
+        run: |
+          rustup show active-toolchain
+          cargo xtask package --target x86_64-unknown-linux-gnu
+          echo "OCTAVIA_PACKAGE_DIR=$PWD/target/package/$(cd target/package && ls -d octavia-*-x86_64-unknown-linux-gnu | head -n 1)" >> "$GITHUB_ENV"
+      - name: Integration tests (Linux desktop, real engines, real keyring)
+        run: |
+          export USER="${USER:-$(id -un)}"
+          xvfb-run -a dbus-run-session -- bash -c 'printf ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null; flutter test integration_test -d linux'
       - run: flutter build linux
       - run: flutter build web --target lib/main_web.dart
       - name: Playwright web console
         working-directory: client/e2e
-        env:
-          PLAYWRIGHT_CHANNEL: chrome
         run: |
           npm ci
+          npx playwright install chromium
           npm test
+      - name: Report disk usage
+        if: always()
+        working-directory: .
+        run: df -h "$GITHUB_WORKSPACE"
 
   build:
     # C0-05: Enable this matrix on PRs after its first green run so it won't block auto-merge.
@@ -67,23 +101,77 @@ jobs:
       matrix:
         include:
           - target: windows
-            runner: windows-latest
+            runner: '"windows-latest"'
           - target: macos
-            runner: macos-latest
+            runner: '["self-hosted","macOS","ARM64","octavia"]'
           - target: apk --debug
-            runner: ubuntu-latest
+            runner: '["self-hosted","Linux","X64","octavia"]'
           - target: ios --no-codesign
-            runner: macos-latest
-    runs-on: ${{ matrix.runner }}
+            runner: '["self-hosted","macOS","ARM64","octavia"]'
+    runs-on: ${{ fromJSON(matrix.runner) }}
     steps:
       - uses: actions/checkout@v4
+      - name: Self-hosted disk guard
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          avail=$(df -g "$GITHUB_WORKSPACE" 2>/dev/null | awk 'NR==2{print $4}')
+          [ -n "$avail" ] || avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
+          if [ "$avail" -lt 15 ]; then rm -rf client/app/build; df -h "$GITHUB_WORKSPACE"; fi
+      - name: Android SDK present
+        if: matrix.target == 'apk --debug'
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "::error::ANDROID_HOME is not set on this runner (see docs/ci-self-hosted.md 3.1)"
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         if: matrix.target == 'apk --debug'
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+      - name: Flutter from mise.toml (self-hosted)
+        if: runner.environment == 'self-hosted'
+        uses: jdx/mise-action@v2
+        with:
+          install_args: flutter
+      - name: Flutter (Windows, hosted)
+        if: runner.environment == 'github-hosted'
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
       - working-directory: client/app
         run: flutter build ${{ matrix.target }}
+
+  perf-macos:
+    # C3 frame times need a GPU (docs/phase2-acceptance.md section 2).
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, macOS, ARM64, octavia]
+    defaults:
+      run:
+        working-directory: client/app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-hosted disk guard
+        working-directory: .
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          avail=$(df -g "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}')
+          if [ "$avail" -lt 15 ]; then rm -rf client/app/build; df -h "$GITHUB_WORKSPACE"; fi
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: flutter
+      - name: C3 profile performance on macOS (GPU)
+        run: |
+          flutter pub get
+          flutter drive --profile -d macos --driver=test_driver/integration_test.dart --target=integration_test/performance_test.dart 2>&1 | tee "$RUNNER_TEMP/perf.log"
+      - name: Frame time summary
+        if: always()
+        run: |
+          {
+            echo "## C3 frame times on macOS (profile, GPU)"
+            echo '```'
+            grep -iE "p95|frames|build|raster|total" "$RUNNER_TEMP/perf.log" || echo "no timing lines found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
