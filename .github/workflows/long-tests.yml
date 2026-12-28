@@ -1,0 +1,274 @@
+name: Long tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "all or comma-separated case IDs (e.g. M3-09,M8-08,M10-06)"
+        type: string
+        default: all
+        required: true
+      OCTAVIA_SOAK_MINUTES:
+        description: M3-09 soak (minutes)
+        type: number
+        default: 30
+        required: true
+      OCTAVIA_M6_MINUTES:
+        description: M6-01 load (minutes)
+        type: number
+        default: 30
+        required: true
+      OCTAVIA_M6_08_MINUTES:
+        description: M6-08 RSS (minutes, minimum 5)
+        type: number
+        default: 60
+        required: true
+      M10_WARMUP_SECONDS:
+        description: M10-06 warmup (seconds)
+        type: number
+        default: 60
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-tests
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+  CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+  OCTAVIA_SOAK_MINUTES: ${{ inputs.OCTAVIA_SOAK_MINUTES }}
+  OCTAVIA_M6_MINUTES: ${{ inputs.OCTAVIA_M6_MINUTES }}
+  OCTAVIA_M6_08_MINUTES: ${{ inputs.OCTAVIA_M6_08_MINUTES }}
+  M10_WARMUP_SECONDS: ${{ inputs.M10_WARMUP_SECONDS }}
+  CASES: M3-09,M3-01,M4-08,M6-01,M6-03,M6-06,M6-08,M8-01,M8-08,M8-15,M9-04,M10-06
+
+jobs:
+  long-tests:
+    runs-on: [self-hosted, Linux, X64, octavia]
+    # About 4h 20m of timed workloads, plus release builds and verification.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Self-hosted setup (PATH, disk guard, prerequisites)
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
+          echo "/usr/sbin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null; then
+            # No sudo: rustup goes to the runner user's home; versions come from rust-toolchain.toml.
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
+          fi
+          df -h "$GITHUB_WORKSPACE"
+          avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
+          if [ "$avail" -lt 15 ]; then
+            echo "Only ${avail} GB free, removing build outputs"
+            rm -rf target processors/target
+            df -h "$GITHUB_WORKSPACE"
+          fi
+          if (( $(df -k --output=avail . | tail -1) < 5 * 1024 * 1024 )); then
+            echo "::error::Less than 5 GiB free after the disk guard"
+            exit 1
+          fi
+          missing=()
+          # System packages only (docs/ci-self-hosted.md 3.1); CMake comes from mise.toml.
+          for c in cc clang pkg-config mosquitto socat; do
+            command -v "$c" >/dev/null || missing+=("$c")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing prerequisites on this runner: ${missing[*]} (see docs/ci-self-hosted.md 3.1)"
+            exit 1
+          fi
+
+      - run: rustup show active-toolchain
+
+      - name: Repair an interrupted .NET install
+        if: runner.os == 'Linux'
+        # A cancelled run can stop dotnet-install half way: the SDK folder is
+        # there but the dotnet host is not, and mise then reports "already
+        # installed" and fails on every later run. Only mise's own .NET folders
+        # in the runner user's home are removed; mise reinstalls them next.
+        run: |
+          root="$HOME/.local/share/mise/dotnet-root"
+          if [ -d "$root" ] && [ ! -x "$root/dotnet" ]; then
+            echo "::warning::Removing incomplete mise .NET install at $root"
+            rm -rf "$root" "$HOME/.local/share/mise/installs/dotnet"
+          fi
+      - name: .NET and CMake from mise.toml
+        if: runner.os == 'Linux'
+        uses: jdx/mise-action@v2
+        with:
+          install_args: dotnet cmake
+
+      - name: Export DOTNET_ROOT and USER
+        run: |
+          echo "DOTNET_ROOT=$(mise where dotnet)" >> "$GITHUB_ENV"
+          echo "USER=${USER:-$(id -un 2>/dev/null || echo runner)}" >> "$GITHUB_ENV"
+
+      - name: Prepare test selection and logging
+        id: select
+        env:
+          REQUESTED: ${{ inputs.tests }}
+        run: |
+          selected=${REQUESTED//[[:space:]]/}
+          if [[ ${selected,,} == all ]]; then selected=$CASES; fi
+          selected=${selected^^}
+          IFS=, read -ra ids <<< "$selected"
+          for id in "${ids[@]}"; do
+            if [[ ",$CASES," != *",$id,"* ]]; then
+              echo "::error::Expected all or a comma-separated list from $CASES"
+              exit 1
+            fi
+          done
+          if [[ -z "$selected" || "$selected" == *, ]]; then
+            echo "::error::Empty case ID"
+            exit 1
+          fi
+          for value in "$OCTAVIA_SOAK_MINUTES" "$OCTAVIA_M6_MINUTES" "$OCTAVIA_M6_08_MINUTES" "$M10_WARMUP_SECONDS"; do
+            [[ "$value" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Durations must be positive integers"; exit 1; }
+          done
+          # The first RSS sample is collected after 300 seconds.
+          if [[ ",$selected," == *,M6-08,* && "$OCTAVIA_M6_08_MINUTES" -lt 5 ]]; then
+            echo "::error::M6-08 requires at least 5 minutes"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/long-tests"
+          cat > "$RUNNER_TEMP/run-long" <<'BASH'
+          #!/usr/bin/env bash
+          set -eo pipefail
+          id=$1
+          shift
+          base="$RUNNER_TEMP/long-tests/$id"
+          result=fail
+          trap 'echo "$result ${SECONDS}s" > "$base.result"' EXIT
+
+          # Keep fixture failures local to the case that needs them.
+          run_case() {
+            if (( $(df -k --output=avail . | tail -1) < 5 * 1024 * 1024 )); then
+              echo "::error::Less than 5 GiB free, stopping before $id"
+              return 1
+            fi
+            case "$id" in
+              M4-08)
+                cargo build --workspace --release --target wasm32-wasip2 --manifest-path processors/Cargo.toml || return 1
+                ;;
+              M8-01)
+                bash drivers/opcua/eval/build.sh || return 1
+                export OCTAVIA_TEST_OPEN62541="$PWD/target/opcua-eval/server"
+                ;;
+              M8-08)
+                export OCTAVIA_DOTNET_HOST_DIR="$RUNNER_TEMP/dotnet-host"
+                dotnet publish dotnet/DriverHost -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o "$OCTAVIA_DOTNET_HOST_DIR" || return 1
+                ;;
+              M10-06)
+                # Match octavia_tests::release_bin_dir (no test hooks).
+                cargo build --workspace --release --target host-tuple || return 1
+                export OCTAVIA_M10_BIN_DIR="$PWD/target/$(rustc --print host-tuple)/release"
+                ;;
+            esac
+            "$@"
+          }
+          run_case "$@" 2>&1 | tee "$base.log"
+          # libtest exits successfully even when an exact filter matches nothing.
+          grep -q '^test result: ok. 1 passed;' "$base.log"
+          result=pass
+          BASH
+          echo "cases=,$selected," >> "$GITHUB_OUTPUT"
+
+      - name: ac_m3_09_soak
+        if: always() && contains(steps.select.outputs.cases, ',M3-09,')
+        run: bash "$RUNNER_TEMP/run-long" M3-09 cargo test --release -p octavia-core --test m3 -- --ignored --exact ac_m3_09_soak --nocapture
+
+      - name: ac_m3_01_periods_full
+        if: always() && contains(steps.select.outputs.cases, ',M3-01,')
+        run: bash "$RUNNER_TEMP/run-long" M3-01 cargo test --release -p octavia-core --test m3 -- --ignored --exact ac_m3_01_periods_full --nocapture
+
+      - name: ac_m4_08_latency
+        if: always() && contains(steps.select.outputs.cases, ',M4-08,')
+        run: bash "$RUNNER_TEMP/run-long" M4-08 cargo test --release -p octavia-tests --test m4 -- --ignored --exact ac_m4_08_latency --nocapture
+
+      - name: ac_m6_01_full
+        if: always() && contains(steps.select.outputs.cases, ',M6-01,')
+        run: bash "$RUNNER_TEMP/run-long" M6-01 cargo test --release -p octavia-tests --test m6 -- --ignored --exact ac_m6_01_full --nocapture
+
+      - name: ac_m6_03_full
+        if: always() && contains(steps.select.outputs.cases, ',M6-03,')
+        run: bash "$RUNNER_TEMP/run-long" M6-03 cargo test --release -p octavia-tests --test m6 -- --ignored --exact ac_m6_03_full --nocapture
+
+      - name: ac_m6_06_release
+        if: always() && contains(steps.select.outputs.cases, ',M6-06,')
+        run: bash "$RUNNER_TEMP/run-long" M6-06 cargo test --release -p octavia-storage-sqlite --bin octavia-storage-sqlite -- --ignored --exact tests::ac_m6_06_release --nocapture
+
+      - name: ac_m6_08_rss
+        if: always() && contains(steps.select.outputs.cases, ',M6-08,')
+        run: bash "$RUNNER_TEMP/run-long" M6-08 cargo test --release -p octavia-tests --test m6 -- --ignored --exact ac_m6_08_rss --nocapture
+
+      - name: ac_m8_01_read_1000
+        if: always() && contains(steps.select.outputs.cases, ',M8-01,')
+        run: bash "$RUNNER_TEMP/run-long" M8-01 cargo test --release -p octavia-driver-opcua --bin octavia-driver-opcua -- --ignored --exact bench::ac_m8_01_read_1000 --nocapture
+
+      - name: ac_m8_08_full
+        if: always() && contains(steps.select.outputs.cases, ',M8-08,')
+        run: bash "$RUNNER_TEMP/run-long" M8-08 cargo test --release -p octavia-tests --test m8 -- --ignored --exact dotnet::ac_m8_08_full --nocapture
+
+      - name: ac_m8_15_long
+        if: always() && contains(steps.select.outputs.cases, ',M8-15,')
+        run: bash "$RUNNER_TEMP/run-long" M8-15 cargo test --release -p octavia-tests --test m8 -- --ignored --exact ac_m8_15_long --nocapture
+
+      - name: ac_m9_04
+        if: always() && contains(steps.select.outputs.cases, ',M9-04,')
+        run: bash "$RUNNER_TEMP/run-long" M9-04 cargo test --release -p octavia-tests --test m9 -- --ignored --exact ac_m9_04 --nocapture
+
+      - name: ac_m10_06_engine_memory_does_not_accumulate
+        if: always() && contains(steps.select.outputs.cases, ',M10-06,')
+        run: bash "$RUNNER_TEMP/run-long" M10-06 cargo test --release -p octavia-tests --test m10_memory -- --ignored --exact ac_m10_06_engine_memory_does_not_accumulate --nocapture
+
+      - name: Summarize long tests
+        if: always()
+        run: |
+          {
+            echo '## Long tests'
+            echo 'Duration includes builds and fixture setup.'
+            echo
+            echo '| Case | Result | Duration | Measurements |'
+            echo '| --- | --- | ---: | --- |'
+            for id in ${CASES//,/ }; do
+              base="$RUNNER_TEMP/long-tests/$id"
+              result=skipped
+              duration=—
+              measurements=—
+              if [[ -f "$base.result" ]]; then
+                read -r result duration < "$base.result"
+                # Include all device groups and benchmark iterations.
+                measurements=$(
+                  grep -E -e '^(d[0-9]+ [0-9]+ samples|[0-9]+ (samples,|ms group)|p50 )' \
+                          -e '^(M6-(01|03|06|08) |async-opcua |M8-(08|15) |M9-04 |engine .*RSS)' "$base.log" |
+                    awk '{printf "%s%s", sep, $0; sep="<br>"}' || true
+                )
+              fi
+              echo "| $id | $result | $duration | ${measurements:-—} |"
+            done
+            echo '| m6::engine_child | skipped | — | M6-05 subprocess helper |'
+            echo '| m9::engine_child | skipped | — | M9-02 subprocess helper |'
+            echo '| M8-12 | skipped | — | Docker unavailable on this runner |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload long test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: long-test-logs
+          path: ${{ runner.temp }}/long-tests/*.log
+
+      - name: Report disk usage
+        if: always()
+        run: df -h "$GITHUB_WORKSPACE"

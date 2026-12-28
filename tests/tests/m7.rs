@@ -151,15 +151,19 @@ async fn ac_m7_01_m7_02_m7_03_m7_05_m7_06_m7_07_m7_09_m7_10() {
     let admin = tokio::fs::read_to_string(n.tmp.path().join("admin.token"))
         .await
         .unwrap();
+    let missing_systemd = n.tmp.path().join("missing-systemd");
     for action in ["install", "uninstall", "start", "stop"] {
         let result = Command::new(&n.cli)
+            .env("OCTAVIA_SERVICE_SYSTEMD_DIR", &missing_systemd)
             .args(["service", action])
             .output()
             .await
             .unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(
-            !result.status.success()
-                && String::from_utf8_lossy(&result.stderr).contains("not available until M10")
+            !result.status.success() && stderr.contains("systemd, which is not running"),
+            "service {action} returned {}: {stderr}",
+            result.status
         );
     }
     let revoked = n.token("viewer").await;
