@@ -118,8 +118,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: windows
-            runner: '"windows-latest"'
           - target: macos
             runner: '["self-hosted","macOS","ARM64","octavia"]'
           - target: apk --debug
@@ -155,13 +153,25 @@ jobs:
         uses: jdx/mise-action@v2
         with:
           install_args: flutter java
-      - name: Flutter (Windows, hosted)
-        if: runner.environment == 'github-hosted'
-        uses: subosito/flutter-action@v2
+      - working-directory: client/app
+        run: flutter build ${{ matrix.target }}
+
+  build-windows:
+    # Runs only when triggered by hand (Actions -> Client -> Run workflow):
+    # there is no Windows self-hosted runner and GitHub-hosted runners are
+    # blocked by billing. Put it back on push once either is fixed
+    # (docs/ci-self-hosted.md).
+    if: github.event_name == 'workflow_dispatch'
+    name: Build windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.4'
       - working-directory: client/app
-        run: flutter build ${{ matrix.target }}
+        run: flutter build windows
 
   perf-macos:
     # C3 frame times need a GPU (docs/phase2-acceptance.md section 2).
