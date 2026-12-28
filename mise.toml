@@ -1,9 +1,12 @@
 # Octavia 项目用到的技术版本，进入仓库目录后执行 `mise install` 安装。
 # Rust 的版本、组件和 Wasm 目标以 rust-toolchain.toml 为准（rustup 读取；mise 管 Rust 时也走 rustup，同样以它为准）。
-# 系统级依赖（Mosquitto、socat、musl-tools、mingw-w64、Docker，以及构建 open62541 用的 C 编译器和 CMake）
-# 不归 mise 管，见 docs/phase1-design.md 第 2 节。
+# 系统级依赖（C 编译器、pkg-config、GTK/libsecret 开发库、Xvfb、密钥环、Mosquitto、socat、musl-tools、Docker）
+# 不归 mise 管，用系统包管理器安装，见 docs/phase1-design.md 第 2 节和 docs/ci-self-hosted.md。
 [tools]
 dotnet = "10"     # C# 驱动宿主
 python = "3.13"   # tools/soak 报告脚本等
 node = "22"       # Node.js
 flutter = "3.50.4"  # Flutter 客户端、本地控制台、Web 控制台（阶段 2）
+cmake = "3.31.12"  # 构建 open62541（OPC UA 互操作测试）和 Flutter Linux 桌面；4.x 不兼容 open62541 的旧 CMake 脚本
+ninja = "1.13.2"   # Flutter Linux 桌面构建
+java = "temurin-17.0.21+9"  # Android 构建（Gradle）

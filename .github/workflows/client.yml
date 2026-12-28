@@ -33,6 +33,10 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/usr/sbin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            # No sudo: rustup goes to the runner user's home; versions come from rust-toolchain.toml.
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
+          fi
           df -h "$GITHUB_WORKSPACE"
           avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
           if [ "$avail" -lt 15 ]; then
@@ -41,7 +45,8 @@ jobs:
             df -h "$GITHUB_WORKSPACE"
           fi
           missing=()
-          for c in rustup clang cmake ninja pkg-config xvfb-run dbus-run-session gnome-keyring-daemon; do
+          # System packages only (docs/ci-self-hosted.md 3.1); CMake and Ninja come from mise.toml.
+          for c in cc clang pkg-config xvfb-run dbus-run-session gnome-keyring-daemon; do
             command -v "$c" >/dev/null || missing+=("$c")
           done
           for p in gtk+-3.0 libsecret-1; do
@@ -51,10 +56,10 @@ jobs:
             echo "::error::Missing prerequisites on this runner: ${missing[*]} (see docs/ci-self-hosted.md 3.1)"
             exit 1
           fi
-      - name: Flutter and Node from mise.toml
+      - name: Flutter, Node, CMake and Ninja from mise.toml
         uses: jdx/mise-action@v2
         with:
-          install_args: flutter node
+          install_args: flutter node cmake ninja
       - name: Check Dart package
         working-directory: client/packages/octavia_mcp
         run: |
@@ -126,16 +131,16 @@ jobs:
             echo "::error::ANDROID_HOME is not set on this runner (see docs/ci-self-hosted.md 3.1)"
             exit 1
           fi
-      - uses: actions/setup-java@v4
-        if: matrix.target == 'apk --debug'
-        with:
-          distribution: temurin
-          java-version: '17'
       - name: Flutter from mise.toml (self-hosted)
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && matrix.target != 'apk --debug'
         uses: jdx/mise-action@v2
         with:
           install_args: flutter
+      - name: Flutter and Java from mise.toml (Android)
+        if: matrix.target == 'apk --debug'
+        uses: jdx/mise-action@v2
+        with:
+          install_args: flutter java
       - name: Flutter (Windows, hosted)
         if: runner.environment == 'github-hosted'
         uses: subosito/flutter-action@v2
