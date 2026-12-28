@@ -11,6 +11,8 @@
 
 workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, Linux, X64, octavia]`。
 
+**长测（手动触发）。** `.github/workflows/long-tests.yml` 只能手动触发（Actions 页面 → Long tests → Run workflow），在 Ubuntu runner 上用 release 构建跑全部 `#[ignore]` 长测（M3-09、M3-01、M4-08、M6-01、M6-03、M6-06、M6-08、M8-01、M8-08、M8-15、M9-04、M10-06），默认参数下约 4 小时 20 分钟。可以只选部分用例、改时长；跑完在运行页面生成汇总表并上传日志。跑长测时 runner 被占用，其他 CI 会排队。
+
 **Windows 暂时没有 runner。** Windows 构建与测试只在推送到 `main` 和手动触发时排到 GitHub 托管的 `windows-latest`，不作为 PR 的必需检查；跑不起来不会挡住自动合并（未运行的作业算作跳过）。账单恢复或加了 Windows runner 后，再改回 PR 必需检查。
 
 ## 2. 规则
