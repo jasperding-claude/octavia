@@ -42,7 +42,7 @@
 octavia/
 ├── Cargo.toml                 # 工作区
 ├── rust-toolchain.toml        # Rust 版本与编译目标
-├── mise.toml                  # .NET、Python、Node 版本
+├── mise.toml                  # .NET、Python、Node、Flutter 版本；Rust 读 rust-toolchain.toml
 ├── proto/                     # gRPC 契约：common / driver / storage / sink
 ├── wit/                       # Wasm 算子接口 octavia:processor@1.0.0
 ├── crates/
@@ -69,8 +69,8 @@ octavia/
 
 - 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
   - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
-  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）。
-  - 新环境的准备步骤：装好 rustup 与 mise，在仓库根目录执行 `mise trust && mise install`，并把 `~/.local/share/mise/shims` 加到 `PATH`。
+  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。Rust 也由 mise 安装，但 `[tools]` 里不写版本，而是通过 `idiomatic_version_file_enable_tools = ["rust"]` 读取 `rust-toolchain.toml`，避免重复（2026-12-28）；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）。
+  - 新环境的准备步骤：装好 mise（rustup 由 mise 自动安装），在仓库根目录执行 `mise trust && mise install`，并把 `~/.local/share/mise/shims` 加到 `PATH`。
   - CI 目前仍用 `actions/setup-dotnet` 装 .NET 10、用运行器自带的 Python；GitHub Actions 恢复后改为用 mise 安装同一份 `mise.toml`，并在 CI 上验证（Windows 运行器也要）。
   - protoc 不需要安装，构建脚本用 `protoc-bin-vendored` 自带。Mosquitto、socat、OPC UA 测试服务器等集成测试依赖用 Docker 或系统包管理器安装，不交给 mise。
 - `cargo clippy -D warnings` 与 `cargo fmt --check` 进 CI。
