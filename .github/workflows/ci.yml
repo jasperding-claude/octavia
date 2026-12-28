@@ -24,6 +24,7 @@ jobs:
       matrix:
         leg: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux","windows"]') }}
     runs-on: ${{ matrix.leg == 'linux' && fromJSON('["self-hosted","Linux","X64","octavia"]') || 'windows-latest' }}
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -111,6 +112,7 @@ jobs:
   package:
     name: Linux x64 package smoke
     runs-on: [self-hosted, Linux, X64, octavia]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Self-hosted setup (PATH, disk guard, prerequisites)

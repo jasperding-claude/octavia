@@ -22,6 +22,7 @@ env:
 jobs:
   linux:
     runs-on: [self-hosted, Linux, X64, octavia]
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: client/app
@@ -81,8 +82,20 @@ jobs:
           cargo xtask package --target x86_64-unknown-linux-gnu
           echo "OCTAVIA_PACKAGE_DIR=$PWD/target/package/$(cd target/package && ls -d octavia-*-x86_64-unknown-linux-gnu | head -n 1)" >> "$GITHUB_ENV"
       - name: Integration tests (Linux desktop, real engines, real keyring)
+        timeout-minutes: 40
         run: |
           export USER="${USER:-$(id -un)}"
+          # Use a throwaway keyring. On a self-hosted desktop machine the runner
+          # user already has a login keyring with its own password; unlocking it
+          # with "ci" fails and libsecret then waits forever for a password
+          # prompt nobody can answer under Xvfb. A private data and runtime dir
+          # makes gnome-keyring create a fresh keyring and never touches the
+          # user's real one.
+          KEYRING_HOME="$RUNNER_TEMP/keyring"
+          rm -rf "$KEYRING_HOME"
+          mkdir -p "$KEYRING_HOME/data" "$KEYRING_HOME/run"
+          chmod 700 "$KEYRING_HOME/run"
+          export XDG_DATA_HOME="$KEYRING_HOME/data" XDG_RUNTIME_DIR="$KEYRING_HOME/run"
           xvfb-run -a dbus-run-session -- bash -c 'printf ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null; flutter test integration_test -d linux'
       - run: flutter build linux
       - run: flutter build web --target lib/main_web.dart
@@ -114,6 +127,7 @@ jobs:
           - target: ios --no-codesign
             runner: '["self-hosted","macOS","ARM64","octavia"]'
     runs-on: ${{ fromJSON(matrix.runner) }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Self-hosted disk guard
@@ -153,6 +167,7 @@ jobs:
     # C3 frame times need a GPU (docs/phase2-acceptance.md section 2).
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, macOS, ARM64, octavia]
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: client/app
