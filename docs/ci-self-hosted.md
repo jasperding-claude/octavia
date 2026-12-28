@@ -38,7 +38,7 @@ sudo apt-get update && sudo apt-get install -y build-essential git curl unzip cl
 - 关掉系统自带的 Mosquitto 服务，测试会自己起 broker。
 - rustup、CMake、Ninja、Java、.NET、Flutter、Node 都不用手工装：CI 第一次运行时自动装到 runner 用户目录。
 - Playwright 的 Chromium 由 CI 自动下载（不带系统依赖）。如果 Playwright 报缺系统库，在 `client/e2e` 里执行一次 `npx playwright install-deps chromium`（需要 sudo）。
-- Android 构建还需要 Android SDK（命令行工具即可），装好后在 runner 安装目录的 `.env` 里设置 `ANDROID_HOME`，并接受许可：`yes | sdkmanager --licenses`。不做 Android 构建可以先跳过，Android 作业只在推送到 main 时运行，失败不影响 PR。
+- Android 构建还需要 Android SDK，步骤见 3.3。不做 Android 构建可以先跳过：Android 作业只在推送到 main 时运行，失败不影响 PR。
 - 剩余磁盘建议 100 GB 以上。
 
 ### 3.2 Mac（Apple 芯片）
@@ -59,3 +59,59 @@ brew install cocoapods
 
 - **磁盘：** 每次 Flutter + Xcode 构建要占几 GB。如果这台 Mac 剩余空间不到 60 GB，Mac 上的作业就只在手动触发时运行。
 - **休眠：** runner 跑作业时 Mac 不能休眠，接电源时在「系统设置 → 电池」里关掉自动睡眠。
+
+### 3.3 Ubuntu 上的 Android SDK（构建 APK）
+
+CI 的 `Build apk --debug` 需要 Android SDK。SDK 装在 runner 用户的家目录，不需要 sudo，约 4 GB。下面的命令都**用 runner 服务所用的账号执行**（这台机器上是跑 runner 的那个账号，不是 root）。版本按 Flutter 3.50.4 的默认值：compileSdk / targetSdk 36，NDK 28.2.13676358，Java 17。
+
+**1. 下载命令行工具**（地址里的编号以 Google 的仓库清单为准，2026-12-28 最新是 17093898）：
+
+```bash
+mkdir -p ~/android-sdk/cmdline-tools && cd ~/android-sdk/cmdline-tools && curl -fLo tools.zip https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip && unzip -q tools.zip && rm tools.zip && mv cmdline-tools latest
+```
+
+**2. 安装 SDK 组件并接受许可。** `sdkmanager` 需要 Java 17，直接借 CI 已经用 mise 装好的那份，不用再装系统 Java。`sdkmanager` 不认 `HTTPS_PROXY` 环境变量，代理要单独写在参数里（这台机器的代理是 127.0.0.1:7890；不走代理就去掉三个 `--proxy` 参数）：
+
+```bash
+P="--proxy=http --proxy_host=127.0.0.1 --proxy_port=7890"; M=~/.local/share/mise/bin/mise; SDK=~/android-sdk/cmdline-tools/latest/bin/sdkmanager
+```
+
+```bash
+$M install java@temurin-17.0.21+9
+```
+
+```bash
+yes | $M exec java@temurin-17.0.21+9 -- $SDK $P --sdk_root=$HOME/android-sdk --licenses
+```
+
+```bash
+$M exec java@temurin-17.0.21+9 -- $SDK $P --sdk_root=$HOME/android-sdk "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+```
+
+第一条装好 CI 用的 Java 17（已经装过会直接跳过）。新版命令行工具在接受许可时会提示 `The --licenses option is no longer needed`，可以忽略，许可文件照样会写到 `~/android-sdk/licenses`。
+
+**3. 让 Gradle 也走代理。** Gradle 同样不认 `HTTPS_PROXY`，第一次构建要从 Google 和 Maven Central 下载依赖。在 `~/.gradle/gradle.properties` 里加上（文件不存在就新建；不走代理就跳过这一步）：
+
+```
+systemProp.http.proxyHost=127.0.0.1
+systemProp.http.proxyPort=7890
+systemProp.https.proxyHost=127.0.0.1
+systemProp.https.proxyPort=7890
+systemProp.http.nonProxyHosts=localhost|127.0.0.1
+```
+
+**4. 告诉 runner SDK 在哪里。** 在 runner 安装目录的 `.env`（就是写代理的那个文件）末尾加一行，把路径换成 runner 账号的家目录：
+
+```
+ANDROID_HOME=/home/<runner 账号>/android-sdk
+```
+
+然后重启 runner 服务：
+
+```bash
+cd /data/action-runner/octavia && sudo ./svc.sh stop && sudo ./svc.sh start
+```
+
+**5. 验证。** 下一次推送到 `main`（或在 Actions 页面手动运行 Client）时，`Build apk --debug` 应该通过。第一次构建要下载 Gradle 和依赖，大约多 10 分钟。AGP 如果需要别的 build-tools 版本，会在构建时自动下载（前面已经接受过许可）。
+
+这一步只构建 APK，不在 Android 上运行测试。在模拟器上跑测试还需要 KVM 和模拟器镜像，等 E 组需要验证 Android 上的行为时再加，做成只能手动触发的 workflow。
