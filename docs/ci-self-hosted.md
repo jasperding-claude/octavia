@@ -23,7 +23,7 @@ workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, 
 
 - **不在自托管机器上做破坏性清理。** 托管 runner 上为了腾空间删除 `/usr/share/dotnet` 等目录的步骤，只在 `runner.environment == 'github-hosted'` 时执行。
 - **不在 workflow 里 `sudo apt-get install`。** 自托管机器上的系统依赖按第 3 节预先装好；workflow 只检查是否齐全，缺了就报出缺哪个，直接失败。
-- **工具链版本跟仓库走。** Rust 由 rustup 按 `rust-toolchain.toml` 安装，机器上没有 rustup 时 CI 自动装到 runner 用户目录（不用 sudo）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。`gh`、`jq`、`actionlint` 也写在 `mise.toml` 里供本地使用；auto-merge 不检出仓库代码，读不到 `mise.toml`，所以它用的 `gh`、`jq` 版本另写在 workflow 里，两处要保持一致。Android 构建用的 Android SDK 也由 mise 安装，版本写在 workflow 里，Android SDK 不进 `mise.toml` 的原因见 3.3。两台机器不手工固定版本（2026-12-29 定）。
+- **工具链版本跟仓库走。** Rust 由 mise 按 `rust-toolchain.toml` 安装（`mise.toml` 里设了 `idiomatic_version_file_enable_tools = ["rust"]`），没有 rustup 时 mise 先装到 runner 用户目录（不用 sudo，2026-12-29 起；之前是 CI 单独安装 rustup）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。`gh`、`jq`、`actionlint` 也写在 `mise.toml` 里供本地使用；auto-merge 不检出仓库代码，读不到 `mise.toml`，所以它用的 `gh`、`jq` 版本另写在 workflow 里，两处要保持一致。Android 构建用的 Android SDK 也由 mise 安装，版本写在 workflow 里，Android SDK 不进 `mise.toml` 的原因见 3.3。两台机器不手工固定版本（2026-12-29 定）。
 - **系统包只装一次。** 编译器、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 这类和操作系统绑定的依赖 mise 管不了，按第 3 节用系统包管理器装一次（2026-12-28 定）。
 - **本地 CI 只跑受影响的检查。** `tools/local-ci.sh` 不带参数时与 `origin/main` 比较（含未提交的改动），按下表选择，规则写在脚本开头的注释里（2026-12-29 定）：
   - `docs/` 下的文件和仓库根目录的 `.md`：不跑。子目录里的 `.md` 算所在 crate 的改动（可能被代码引用，例如模拟器驱动的 `README.md`）。

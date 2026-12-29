@@ -63,10 +63,6 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
           echo "/usr/sbin" >> "$GITHUB_PATH"
-          if ! command -v rustup >/dev/null; then
-            # No sudo: rustup goes to the runner user's home; versions come from rust-toolchain.toml.
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
-          fi
           df -h "$GITHUB_WORKSPACE"
           avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
           if [ "$avail" -lt 15 ]; then
@@ -88,8 +84,6 @@ jobs:
             exit 1
           fi
 
-      - run: rustup show active-toolchain
-
       - name: Repair an interrupted .NET install
         if: runner.os == 'Linux'
         # A cancelled run can stop dotnet-install half way: the SDK folder is
@@ -102,11 +96,14 @@ jobs:
             echo "::warning::Removing incomplete mise .NET install at $root"
             rm -rf "$root" "$HOME/.local/share/mise/installs/dotnet"
           fi
-      - name: .NET and CMake from mise.toml
+      - name: .NET, CMake and Rust from mise.toml
         if: runner.os == 'Linux'
+        # Rust comes from mise too: mise reads rust-toolchain.toml (version, components,
+        # targets) and installs rustup in the runner user's home when it is missing.
         uses: jdx/mise-action@v2
         with:
-          install_args: dotnet cmake
+          install_args: dotnet cmake rust
+      - run: rustup show active-toolchain
 
       - name: Export DOTNET_ROOT and USER
         run: |

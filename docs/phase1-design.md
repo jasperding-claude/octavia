@@ -68,10 +68,10 @@ octavia/
 - 测试与注释要求见验收文档第 1 节的 G-5 至 G-7：后端接口单元测试、数据库表注释与字段注释、前端自动化测试与 Playwright 测试。
 
 - 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
-  - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
-  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）；2026-12-28 加 CMake、Ninja、Java（构建工具，版本跟仓库走）；2026-12-29 加 gh、jq、actionlint（本地查看 PR 与 CI、检查 workflow，CI 不在 Ubuntu runner 上时在本地验证也用它们）。
-  - 新环境的准备步骤：装好 rustup 与 mise，在仓库根目录执行 `mise trust && mise install`，并把 `~/.local/share/mise/shims` 加到 `PATH`。
-  - CI（自托管 runner，见 `docs/ci-self-hosted.md`）用 `jdx/mise-action` 按同一份 `mise.toml` 安装；找不到 rustup 时自动装到 runner 用户目录。Windows 仍在托管 runner 上用 `actions/setup-dotnet`。
+  - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源。Rust 由 mise 读取这个文件安装（`mise.toml` 的 `idiomatic_version_file_enable_tools = ["rust"]`，2026-12-29 定），没有 rustup 时 mise 先装好 rustup；改了这个文件后重新执行 `mise install`。
+  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。不在 `[tools]` 里写 Rust 版本，避免与 `rust-toolchain.toml` 重复（mise 通过上面的设置读取它）；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）；2026-12-28 加 CMake、Ninja、Java（构建工具，版本跟仓库走）；2026-12-29 加 gh、jq、actionlint（本地查看 PR 与 CI、检查 workflow，CI 不在 Ubuntu runner 上时在本地验证也用它们）。
+  - 新环境的准备步骤：装好 mise，在仓库根目录执行 `mise trust && mise install`（Rust 和 rustup 一起装好），并把 `~/.local/share/mise/shims` 和 `~/.cargo/bin` 加到 `PATH`。
+  - CI（自托管 runner，见 `docs/ci-self-hosted.md`）用 `jdx/mise-action` 按同一份 `mise.toml` 安装，Rust 也由它安装。Windows 仍在托管 runner 上用 `actions/setup-dotnet`。
   - protoc 不需要安装，构建脚本用 `protoc-bin-vendored` 自带。C 编译器、pkg-config、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 等系统级依赖用系统包管理器安装，不交给 mise（2026-12-28 定：mise 只管能按用户目录安装、版本跟仓库走的工具）。
 - `cargo clippy -D warnings` 与 `cargo fmt --check` 进 CI。
 - 错误类型：库用 `thiserror`，可执行程序用 `anyhow`；日志用 `tracing`，默认 JSON 格式写入文件并按大小滚动。
