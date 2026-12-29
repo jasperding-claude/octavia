@@ -69,7 +69,7 @@ jobs:
               sleep 5
             done
             if [ "$mergeable" != "true" ]; then
-              echo "::warning::PR #$n 有冲突或状态未知（mergeable=$mergeable），停止合并，后面的 PR 等它解决。"
+              echo "::warning::PR #$n 有冲突或状态未知（mergeable=${mergeable}），停止合并，后面的 PR 等它解决。"
               exit 0
             fi
             echo "合并 PR #$n ..."
@@ -86,6 +86,8 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          # macOS 自带 bash 3.2 会把紧跟在变量名后的中文字符当成变量名的一部分，
+          # 所以中文前的变量一律写成 ${var}。
           # 已合并 PR 的源分支：只删本仓库的分支，跳过 main；
           # 分支在合并后又有新提交，或仍有打开的 PR 用它，都不删。
           open_refs=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref' | sort -u)
@@ -96,15 +98,15 @@ jobs:
             grep -qxF "$ref" <<<"${seen:-}" && continue
             seen="${seen:-}"$'\n'"$ref"
             [ "$ref" = "$BASE" ] && continue
-            grep -qxF "$ref" <<<"$open_refs" && { echo "跳过 $ref：仍有打开的 PR。"; continue; }
+            grep -qxF "$ref" <<<"$open_refs" && { echo "跳过 ${ref}：仍有打开的 PR。"; continue; }
             enc=$(jq -rn --arg r "$ref" '$r|@uri')
             cur=$(gh api "repos/$REPO/branches/$enc" --jq '.commit.sha' 2>/dev/null) || continue  # 分支已不存在
             if [ "$cur" != "$sha" ]; then
-              echo "跳过 $ref：PR #$n 合并后又有新提交。"
+              echo "跳过 ${ref}：PR #$n 合并后又有新提交。"
               continue
             fi
             if gh api -X DELETE "repos/$REPO/git/refs/heads/$enc" >/dev/null; then
-              echo "已删除分支 $ref（PR #$n 已合并）。"
+              echo "已删除分支 ${ref}（PR #$n 已合并）。"
             else
               echo "::warning::删除分支 $ref 失败。"
             fi
