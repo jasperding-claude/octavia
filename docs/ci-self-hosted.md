@@ -25,7 +25,13 @@ workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, 
 - **不在 workflow 里 `sudo apt-get install`。** 自托管机器上的系统依赖按第 3 节预先装好；workflow 只检查是否齐全，缺了就报出缺哪个，直接失败。
 - **工具链版本跟仓库走。** Rust 由 rustup 按 `rust-toolchain.toml` 安装，机器上没有 rustup 时 CI 自动装到 runner 用户目录（不用 sudo）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。`gh`、`jq`、`actionlint` 也写在 `mise.toml` 里供本地使用；auto-merge 不检出仓库代码，读不到 `mise.toml`，所以它用的 `gh`、`jq` 版本另写在 workflow 里，两处要保持一致。Android 构建用的 Android SDK 也由 mise 安装，版本写在 workflow 里，Android SDK 不进 `mise.toml` 的原因见 3.3。两台机器不手工固定版本（2026-12-29 定）。
 - **系统包只装一次。** 编译器、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 这类和操作系统绑定的依赖 mise 管不了，按第 3 节用系统包管理器装一次（2026-12-28 定）。
-- **本地 CI 按改动范围跑。** `tools/local-ci.sh` 不带参数时与 `origin/main` 比较：改动全部在 `docs/` 下或是仓库根目录的 `.md`（`README.md`、`CLAUDE.md`、`AGENTS.md`）时什么都不跑；子目录里的 `.md` 不算（可能被代码引用，例如模拟器驱动的 `README.md`）；改了 `client/` 时加跑客户端；其余改动跑引擎。`--all`、`--engine`、`--client` 可以指定范围。它需要第 3.1 节的系统包，在 Linux x86_64 上运行（2026-12-29 定）。
+- **本地 CI 只跑受影响的检查。** `tools/local-ci.sh` 不带参数时与 `origin/main` 比较（含未提交的改动），按下表选择，规则写在脚本开头的注释里（2026-12-29 定）：
+  - `docs/` 下的文件和仓库根目录的 `.md`：不跑。子目录里的 `.md` 算所在 crate 的改动（可能被代码引用，例如模拟器驱动的 `README.md`）。
+  - Rust 工作区成员目录：fmt，以及改动的 crate 和依赖它的 crate 的 clippy、测试。集成测试 crate `tests/` 会启动各个驱动和插件进程，Rust 有改动就一起跑。
+  - `dotnet/`：.NET 构建和测试，加上加载 C# 宿主的 `drivers/host`、`tests` 的测试。`processors/`：处理器的构建和检查，加上 `tests` 的测试。
+  - `xtask/` 或 `client/`：打包与冒烟；`client/` 再加客户端全部检查。`tools/soak/`：soak 脚本测试。`.github/`：actionlint。
+  - `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`proto/`、`wit/`、`mise.toml` 和其他没归类的文件：全部检查。
+  - `--all` 强制全部检查，`--plan` 只打印会跑什么。合并较大的改动或发版前建议跑一次 `--all`。
 - **控制磁盘。** 工作目录在两次运行之间保留，`target/` 会一直增长。每次作业开始时检查剩余空间，低于 15 GB 先清 `target/`；作业结束打印磁盘用量。
 - **浸泡期间停掉 runner。** 如果某台机器同时用来做阶段 1 的 72 小时浸泡，浸泡期间先停掉它的 runner 服务，避免 CI 干扰测试结果。
 - **只跑本仓库的代码。** 仓库是私有的，PR 只能来自有权限的协作者；不要把仓库改成公开，否则任何人提的 PR 都能在这两台机器上执行代码。

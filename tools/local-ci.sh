@@ -3,13 +3,23 @@
 # GitHub 上不再自动跑 CI（2026-12-29 定，见 docs/ci-self-hosted.md 第 2 节），PR 全靠这里把关。
 #
 # 用法（在仓库根目录）：
-#   mise run local-ci             # 按改动自动选择范围（与 origin/main 比较）
-#   tools/local-ci.sh --all       # 引擎 + 客户端全部跑
-#   tools/local-ci.sh --engine    # 只跑引擎（Rust、.NET、Wasm 处理器、打包冒烟）
-#   tools/local-ci.sh --client    # 只跑客户端（Dart 包、Flutter、桌面集成测试、Web、Playwright）
+#   mise run local-ci             # 按改动只跑受影响的检查（与 origin/main 比较，含未提交的改动）
+#   tools/local-ci.sh --all       # 全部检查
+#   tools/local-ci.sh --plan      # 只打印按改动会跑哪些检查，不执行
 #
-# 自动范围：只改了 docs/ 或仓库根目录的 .md 时什么都不跑；改了 client/ 时加跑客户端；
-# 其余改动跑引擎。客户端的桌面集成测试要用引擎安装包，所以跑客户端时也会先打包。
+# 按改动选择（规则见 docs/ci-self-hosted.md 第 2 节）：
+#   docs/、仓库根目录的 .md            不跑
+#   .github/                          actionlint
+#   tools/local-ci.sh                 本脚本的语法检查
+#   dotnet/                           .NET 构建、测试，以及加载 C# 宿主的 drivers/host、tests 的 Rust 测试
+#   processors/                       Wasm 处理器的构建、fmt、clippy、测试，以及 tests 的 Rust 测试
+#   tools/soak/                       soak 报告脚本测试
+#   Rust 工作区成员目录                fmt；改动的 crate 及依赖它的 crate 的 clippy、测试；
+#                                     集成测试 crate（tests/）会启动各个驱动和插件进程，Rust 有改动就一起跑
+#   xtask/                            另加打包与冒烟
+#   client/                           客户端全部检查（桌面集成测试要用引擎安装包，先打包）
+#   Cargo.toml、Cargo.lock、rust-toolchain.toml、proto/、wit/、mise.toml，以及上面都不匹配的文件
+#                                     全部检查
 # 系统依赖（cc、clang、pkg-config、mosquitto、socat、xvfb-run、dbus-run-session、
 # gnome-keyring-daemon）按 docs/ci-self-hosted.md 第 3 节装好；其余工具来自 mise.toml 和 rust-toolchain.toml。
 set -uo pipefail
@@ -20,46 +30,128 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFIL
 export USER="${USER:-$(id -un)}"
 
 mode="${1:-auto}"
-engine=false
-client=false
-case "$mode" in
-  --all) engine=true; client=true ;;
-  --engine) engine=true ;;
-  --client) client=true ;;
-  auto)
+case "$mode" in auto|--plan|--all) ;; *) echo "未知参数：$mode（可用 --all、--plan）"; exit 2 ;; esac
+
+full=false selfcheck=false actionlint=false dotnet=false processors=false soak=false package=false client=false
+rust_all=false
+rust_pkgs=()   # 受影响的 Rust 包名（不含反向依赖，后面再补）
+
+members=$(sed -n '/^members *= *\[/,/^\]/p' Cargo.toml | grep -oE '"[^"]+"' | tr -d '"')
+
+if [ "$mode" = --all ]; then
+  full=true
+else
+  # LOCAL_CI_FILES（每行一个路径）可以代替 git diff，用来检查选择规则本身
+  if [ -n "${LOCAL_CI_FILES:-}" ]; then
+    files=$LOCAL_CI_FILES
+  else
     git fetch -q origin main || { echo "无法获取 origin/main"; exit 1; }
-    # 已提交的改动加上工作区里未提交的改动
     files=$( { git diff --name-only origin/main...HEAD; git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
-    if [ -z "$files" ]; then
-      echo "与 origin/main 相比没有改动，不需要跑。"
-      exit 0
-    fi
-    if ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
-      echo "只改了文档，不需要跑构建和测试。"
-      exit 0
-    fi
-    grep -qE '^(client/|\.github/workflows/client\.yml$)' <<<"$files" && client=true
-    grep -qvE '^(docs/|[^/]+\.md$|client/)' <<<"$files" && engine=true
-    ;;
-  *) echo "未知参数：$mode（可用 --all、--engine、--client）"; exit 2 ;;
-esac
-echo "范围：引擎=$engine 客户端=$client"
+  fi
+  if [ -z "$files" ]; then
+    echo "与 origin/main 相比没有改动，不需要跑。"
+    exit 0
+  fi
+  while IFS= read -r f; do
+    case "$f" in
+      docs/*|[!/]*.md) [[ "$f" == */* && "$f" != docs/* ]] || continue ;;
+    esac
+    case "$f" in
+      .github/*) actionlint=true; continue ;;
+      # 本脚本自己：不影响产品代码，只做语法检查（用 --plan 和 LOCAL_CI_FILES 人工核对选择规则）
+      tools/local-ci.sh) selfcheck=true; continue ;;
+      # C# 驱动宿主和 Wasm 处理器由 Rust 侧的集成测试加载，一起跑 drivers/host 和 tests 的测试
+      dotnet/*) dotnet=true; rust_pkgs+=(drivers/host tests); continue ;;
+      processors/*) processors=true; rust_pkgs+=(tests); continue ;;
+      tools/soak/*) soak=true; continue ;;
+      client/*) client=true; package=true; continue ;;
+      Cargo.toml|Cargo.lock|rust-toolchain.toml|proto/*|wit/*|mise.toml) full=true; continue ;;
+    esac
+    matched=false
+    for m in $members; do
+      if [[ "$f" == "$m"/* ]]; then
+        matched=true
+        rust_pkgs+=("$m")
+        [ "$m" = xtask ] && package=true
+        break
+      fi
+    done
+    $matched || { echo "未归类的改动 $f，跑全部检查。"; full=true; }
+  done <<<"$files"
+fi
+
+if $full; then
+  actionlint=true dotnet=true processors=true soak=true package=true client=true rust_all=true
+fi
+
+mise install -q || exit 1
+eval "$(mise env -s bash)"
+export DOTNET_ROOT="$(mise where dotnet)"
+
+# 受影响的 Rust 包：改动所在的包，加上（传递地）依赖它们的工作区包，再加集成测试包 octavia-tests。
+pkg_args=()
+if ! $rust_all && [ ${#rust_pkgs[@]} -gt 0 ]; then
+  mapfile -t pkg_names < <(printf '%s\n' "${rust_pkgs[@]}" | sort -u | python3 -I -c '
+import json, subprocess, sys, os
+dirs = {os.path.realpath(d.strip()) for d in sys.stdin if d.strip()}
+meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+pkgs = {p["name"]: p for p in meta["packages"]}
+by_dir = {os.path.dirname(os.path.realpath(p["manifest_path"])): p["name"] for p in pkgs.values()}
+hit = {by_dir[d] for d in dirs if d in by_dir}
+# 反向依赖闭包：只看工作区内的 path 依赖
+users = {}
+for p in pkgs.values():
+    for dep in p["dependencies"]:
+        if dep.get("path") and dep["name"] in pkgs:
+            users.setdefault(dep["name"], set()).add(p["name"])
+todo = list(hit)
+while todo:
+    for u in users.get(todo.pop(), ()):
+        if u not in hit:
+            hit.add(u); todo.append(u)
+hit.add("octavia-tests")
+print("\n".join(sorted(hit)))
+')
+  for p in "${pkg_names[@]}"; do pkg_args+=(-p "$p"); done
+fi
+rust=false
+{ $rust_all || [ ${#pkg_args[@]} -gt 0 ]; } && rust=true
+
+echo "范围："
+$full && echo "  全部检查"
+$rust_all && echo "  Rust：整个工作区"
+! $rust_all && [ ${#pkg_args[@]} -gt 0 ] && echo "  Rust：${pkg_names[*]}"
+$dotnet && echo "  .NET"
+$processors && echo "  Wasm 处理器"
+$soak && echo "  soak 脚本"
+$package && echo "  打包与冒烟"
+$client && echo "  客户端"
+$actionlint && echo "  actionlint"
+$selfcheck && echo "  local-ci.sh 语法检查"
+if ! $selfcheck && ! $rust && ! $dotnet && ! $processors && ! $soak && ! $package && ! $client && ! $actionlint; then
+  echo "  无（只改了文档）"
+  exit 0
+fi
+[ "$mode" = --plan ] && exit 0
 
 missing=()
-for c in cc clang pkg-config mosquitto socat xvfb-run dbus-run-session gnome-keyring-daemon mise; do
+for c in cc clang pkg-config mosquitto socat xvfb-run dbus-run-session gnome-keyring-daemon; do
   command -v "$c" >/dev/null || missing+=("$c")
 done
 if [ ${#missing[@]} -gt 0 ]; then
   echo "缺少系统依赖：${missing[*]}（见 docs/ci-self-hosted.md 第 3 节）"
   exit 1
 fi
-mise install -q || exit 1
-eval "$(mise env -s bash)"
-export DOTNET_ROOT="$(mise where dotnet)"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 results=()
+
+summary() {
+  echo
+  echo "========== 本地 CI 汇总 =========="
+  printf '%s\n' "${results[@]}"
+}
 
 # 运行一步；失败时打印汇总并退出。剩余空间不足 10 GB 时先报警，不自动删文件。
 step() {
@@ -78,38 +170,45 @@ step() {
   fi
 }
 
-summary() {
-  echo
-  echo "========== 本地 CI 汇总 =========="
-  printf '%s\n' "${results[@]}"
-}
+$selfcheck && step "local-ci.sh syntax" bash -n tools/local-ci.sh
+$actionlint && step "actionlint" actionlint
 
-if $engine; then
-  # 与 ci.yml 的 check (linux) 一致
+if $dotnet; then
   step "dotnet build" dotnet build dotnet/dotnet.slnx -warnaserror
   step "dotnet test" dotnet test dotnet/dotnet.slnx --no-build
-  step "dotnet publish" dotnet publish dotnet/DriverHost -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o "$work/dotnet-host"
-  step "cargo fmt" cargo fmt --all --check
-  step "cargo build" cargo build --workspace --all-targets
-  step "cargo clippy" cargo clippy --workspace --all-targets -- -D warnings
+fi
+
+# 先构建处理器：Rust 侧的集成测试会加载它们（与 CI 的顺序一致）
+if $processors; then
   step "processors build (wasm32-wasip2)" cargo build --workspace --release --target wasm32-wasip2 --manifest-path processors/Cargo.toml
-  step "open62541 fixture" bash drivers/opcua/eval/build.sh
-  export OCTAVIA_TEST_OPEN62541="$PWD/target/opcua-eval/server"
-  step "cargo test" env OCTAVIA_DOTNET_HOST_DIR="$work/dotnet-host" cargo test --workspace
   step "processors fmt" cargo fmt --all --check --manifest-path processors/Cargo.toml
   step "processors clippy" cargo clippy --workspace --target wasm32-wasip2 --manifest-path processors/Cargo.toml -- -D warnings
   step "processors test" cargo test --workspace --manifest-path processors/Cargo.toml
-  step "soak tooling" python3 -W error -m unittest discover -s tools/soak
 fi
 
-if $engine || $client; then
-  # 与 ci.yml 的 Linux x64 package smoke 一致；客户端集成测试也用这个安装包
+if $rust; then
+  sel=(--workspace)
+  $rust_all || sel=("${pkg_args[@]}")
+  # 与 CI 一致：C# 驱动宿主按框架依赖方式发布给 M8 测试用（增量构建只要几秒）
+  step "dotnet publish (driver host for tests)" dotnet publish dotnet/DriverHost -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true -o "$work/dotnet-host"
+  step "cargo fmt" cargo fmt --all --check
+  step "cargo clippy" cargo clippy "${sel[@]}" --all-targets -- -D warnings
+  step "open62541 fixture" bash drivers/opcua/eval/build.sh
+  export OCTAVIA_TEST_OPEN62541="$PWD/target/opcua-eval/server"
+  # 集成测试会启动驱动和插件进程，先把所有二进制构建到最新
+  step "cargo build (binaries)" cargo build --workspace --bins
+  step "cargo test" env OCTAVIA_DOTNET_HOST_DIR="$work/dotnet-host" cargo test "${sel[@]}"
+fi
+
+
+$soak && step "soak tooling" python3 -W error -m unittest discover -s tools/soak
+
+if $package; then
   step "package" cargo xtask package --target x86_64-unknown-linux-gnu
   step "smoke" bash -c 'cargo xtask smoke "$(find target/package -maxdepth 1 -type f -name "*-x86_64-unknown-linux-gnu.*" | head -n 1)"'
 fi
 
 if $client; then
-  # 与 client.yml 的 linux 作业一致
   export OCTAVIA_PACKAGE_DIR="$PWD/target/package/$(cd target/package && ls -d octavia-*-x86_64-unknown-linux-gnu | head -n 1)"
   step "dart package" bash -c 'cd client/packages/octavia_mcp && dart pub get && dart format --set-exit-if-changed . && dart analyze && dart test'
   step "flutter app" bash -c 'cd client/app && flutter pub get && flutter gen-l10n && dart format --set-exit-if-changed . && flutter analyze && flutter test'
