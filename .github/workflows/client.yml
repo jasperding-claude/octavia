@@ -79,7 +79,7 @@ jobs:
         run: |
           rustup show active-toolchain
           cargo xtask package --target x86_64-unknown-linux-gnu
-          echo "OCTAVIA_PACKAGE_DIR=$PWD/target/package/$(cd target/package && ls -d octavia-*-x86_64-unknown-linux-gnu | head -n 1)" >> "$GITHUB_ENV"
+          echo "OCTAVIA_PACKAGE_DIR=$(find "$PWD/target/package" -maxdepth 1 -type d -name 'octavia-*-x86_64-unknown-linux-gnu' | head -n 1)" >> "$GITHUB_ENV"
       - name: Integration tests (Linux desktop, real engines, real keyring)
         timeout-minutes: 40
         run: |

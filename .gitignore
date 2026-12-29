@@ -3,3 +3,9 @@
 
 /dotnet/*/bin/
 /dotnet/*/obj/
+
+# 现场测试：本机配置、日志和报告不进仓库
+tools/field/field.env
+tools/field/logs/
+tools/field/__pycache__/
+tools/field/test/fakes/__pycache__/

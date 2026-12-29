@@ -14,6 +14,7 @@
 #   dotnet/                           .NET 构建、测试，以及加载 C# 宿主的 drivers/host、tests 的 Rust 测试
 #   processors/                       Wasm 处理器的构建、fmt、clippy、测试，以及 tests 的 Rust 测试
 #   tools/soak/                       soak 报告脚本测试
+#   tools/field/                      现场测试脚本：自测（假命令）、Python 单元测试、shellcheck
 #   Rust 工作区成员目录                fmt；改动的 crate 及依赖它的 crate 的 clippy、测试；
 #                                     集成测试 crate（tests/）会启动各个驱动和插件进程，Rust 有改动就一起跑
 #   xtask/                            另加打包与冒烟
@@ -32,7 +33,7 @@ export USER="${USER:-$(id -un)}"
 mode="${1:-auto}"
 case "$mode" in auto|--plan|--all) ;; *) echo "未知参数：$mode（可用 --all、--plan）"; exit 2 ;; esac
 
-full=false selfcheck=false actionlint=false dotnet=false processors=false soak=false package=false client=false
+full=false selfcheck=false field=false actionlint=false dotnet=false processors=false soak=false package=false client=false
 rust_all=false
 rust_pkgs=()   # 受影响的 Rust 包名（不含反向依赖，后面再补）
 
@@ -64,6 +65,7 @@ else
       dotnet/*) dotnet=true; rust_pkgs+=(drivers/host tests); continue ;;
       processors/*) processors=true; rust_pkgs+=(tests); continue ;;
       tools/soak/*) soak=true; continue ;;
+      tools/field/*) field=true; continue ;;
       client/*) client=true; package=true; continue ;;
       Cargo.toml|Cargo.lock|rust-toolchain.toml|proto/*|wit/*|mise.toml) full=true; continue ;;
     esac
@@ -81,7 +83,7 @@ else
 fi
 
 if $full; then
-  actionlint=true dotnet=true processors=true soak=true package=true client=true rust_all=true
+  actionlint=true dotnet=true processors=true soak=true field=true package=true client=true rust_all=true
 fi
 
 mise install -q || exit 1
@@ -128,7 +130,8 @@ $package && echo "  打包与冒烟"
 $client && echo "  客户端"
 $actionlint && echo "  actionlint"
 $selfcheck && echo "  local-ci.sh 语法检查"
-if ! $selfcheck && ! $rust && ! $dotnet && ! $processors && ! $soak && ! $package && ! $client && ! $actionlint; then
+$field && echo "  现场测试脚本"
+if ! $field && ! $selfcheck && ! $rust && ! $dotnet && ! $processors && ! $soak && ! $package && ! $client && ! $actionlint; then
   echo "  无（只改了文档）"
   exit 0
 fi
@@ -171,6 +174,11 @@ step() {
 }
 
 $selfcheck && step "local-ci.sh syntax" bash -n tools/local-ci.sh
+if $field; then
+  step "field scripts: shellcheck" bash -c 'shellcheck -x -S warning tools/field/*.sh'
+  step "field scripts: python unit tests" python3 -W error -m unittest discover -s tools/field -p "test_*.py"
+  step "field scripts: selftest" bash tools/field/selftest.sh
+fi
 $actionlint && step "actionlint" actionlint
 
 if $dotnet; then
