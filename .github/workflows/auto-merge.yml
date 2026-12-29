@@ -52,7 +52,7 @@ jobs:
             echo "没有带 $LABEL 标签的 PR。"
             exit 0
           fi
-          echo "待合并队列：$(echo $prs)"
+          echo "待合并队列：$(tr '\n' ' ' <<<"$prs")"
 
           for n in $prs; do
             pr=$(gh api "repos/$REPO/pulls/$n")
@@ -63,7 +63,7 @@ jobs:
             sha=$(jq -r .head.sha <<<"$pr")
             # mergeable 由 GitHub 异步计算，前一个 PR 刚合并时需要等几秒
             mergeable=null
-            for i in 1 2 3 4 5 6; do
+            for _ in 1 2 3 4 5 6; do
               mergeable=$(gh api "repos/$REPO/pulls/$n" --jq '.mergeable')
               [ "$mergeable" != "null" ] && break
               sleep 5

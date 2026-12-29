@@ -29,7 +29,7 @@ workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, 
   - `docs/` 下的文件和仓库根目录的 `.md`：不跑。子目录里的 `.md` 算所在 crate 的改动（可能被代码引用，例如模拟器驱动的 `README.md`）。
   - Rust 工作区成员目录：fmt，以及改动的 crate 和依赖它的 crate 的 clippy、测试。集成测试 crate `tests/` 会启动各个驱动和插件进程，Rust 有改动就一起跑。
   - `dotnet/`：.NET 构建和测试，加上加载 C# 宿主的 `drivers/host`、`tests` 的测试。`processors/`：处理器的构建和检查，加上 `tests` 的测试。
-  - `xtask/` 或 `client/`：打包与冒烟；`client/` 再加客户端全部检查。`tools/soak/`：soak 脚本测试。`.github/`：actionlint。
+  - `xtask/` 或 `client/`：打包与冒烟；`client/` 再加客户端全部检查。`tools/soak/`：soak 脚本测试。`tools/field/`（现场测试脚本）：shellcheck、Python 单元测试和自测（`selftest.sh`，用假的 `systemctl`、`octavia`、`ssh`、`claude` 等在临时目录里跑一遍每个脚本）。`.github/`：actionlint。
   - `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`proto/`、`wit/`、`mise.toml` 和其他没归类的文件：全部检查。
   - `--all` 强制全部检查，`--plan` 只打印会跑什么。合并较大的改动或发版前建议跑一次 `--all`。
 - **控制磁盘。** 工作目录在两次运行之间保留，`target/` 会一直增长。每次作业开始时检查剩余空间，低于 15 GB 先清 `target/`；作业结束打印磁盘用量。
