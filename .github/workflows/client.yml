@@ -133,8 +133,9 @@ jobs:
         shell: bash
         run: |
           df -h "$GITHUB_WORKSPACE"
-          avail=$(df -g "$GITHUB_WORKSPACE" 2>/dev/null | awk 'NR==2{print $4}')
-          [ -n "$avail" ] || avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
+          # Free GiB. df -P -k is the same on macOS and Linux (GNU df has no -g,
+          # and a failed df inside $(...) aborts the step under -e -o pipefail).
+          avail=$(( $(df -P -k "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}') / 1048576 ))
           if [ "$avail" -lt 15 ]; then rm -rf client/app/build; df -h "$GITHUB_WORKSPACE"; fi
       - name: Flutter from mise.toml (self-hosted)
         if: runner.environment == 'self-hosted' && matrix.target != 'apk --debug'
