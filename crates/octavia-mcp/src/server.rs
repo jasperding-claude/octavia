@@ -1,5 +1,6 @@
 use super::*;
 use axum::{
+    body::{Body, HttpBody},
     extract::Request,
     http::{request::Parts, StatusCode},
     middleware::{self, Next},
@@ -30,12 +31,29 @@ impl Drop for Session {
         }
     }
 }
+// Dropping an unread HTTP/1 body can close the socket during the client's
+// upload, so it sees a broken pipe instead of the 401. Discard frames without
+// buffering them, and bound the work even for slow or oversized requests.
+async fn discard_body(mut body: Body, mut remaining: usize) {
+    while let Some(Ok(frame)) =
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
+    {
+        if let Some(data) = frame.data_ref() {
+            let Some(left) = remaining.checked_sub(data.len()) else {
+                break;
+            };
+            remaining = left;
+        }
+    }
+}
+
 pub fn router(engine: Engine, remote: bool) -> Router {
     let auth = engine.auth.clone();
     let mut config = StreamableHttpServerConfig::default();
     if remote {
         config = config.disable_allowed_hosts()
     }
+    let body_limit = config.max_request_body_bytes;
     let service = StreamableHttpService::new(
         move || {
             Ok(Session {
@@ -56,7 +74,14 @@ pub fn router(engine: Engine, remote: bool) -> Router {
                     .get("authorization")
                     .and_then(|h| h.to_str().ok())
                     .unwrap_or_default();
-                let token = auth.lookup(header).await.ok_or(StatusCode::UNAUTHORIZED)?;
+                let Some(token) = auth.lookup(header).await else {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        discard_body(req.into_body(), body_limit),
+                    )
+                    .await;
+                    return Err(StatusCode::UNAUTHORIZED);
+                };
                 req.extensions_mut().insert(token);
                 Ok::<Response, StatusCode>(next.run(req).await)
             }
@@ -238,6 +263,58 @@ impl ServerHandler for Session {
         if let Some(old) = self.tasks.lock().await.insert(key, task) {
             old.abort()
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::{TcpListener, TcpStream},
+    };
+
+    async fn read_headers(socket: &mut BufReader<TcpStream>) -> Result<String> {
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            ensure!(socket.read_line(&mut headers).await? > 0, "unexpected EOF");
+        }
+        Ok(headers)
+    }
+
+    #[tokio::test]
+    async fn c1_06_bad_token_keeps_post_connection_alive() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let engine =
+            Engine::start(dir.path().into(), vec![dir.path().join("plugins")], false).await?;
+        let app = router(engine.clone(), false);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut socket = BufReader::new(TcpStream::connect(addr).await?);
+        socket.get_ref().set_nodelay(true)?;
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let chunk = format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for i in 0..100 {
+                // Force headers to arrive first on the fresh socket, then reuse it
+                // for ordinary chunked POSTs like Dart's HttpClient sends.
+                let expect = if i == 0 { "Expect: 100-continue\r\n" } else { "" };
+                let headers = format!("POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer wrong\r\nTransfer-Encoding: chunked\r\n{expect}\r\n");
+                socket.write_all(headers.as_bytes()).await?;
+                if i == 0 {
+                    let interim = read_headers(&mut socket).await?;
+                    ensure!(interim.starts_with("HTTP/1.1 100 "), "early response: {interim}");
+                }
+                socket.write_all(chunk.as_bytes()).await?;
+                let response = read_headers(&mut socket).await?;
+                ensure!(response.starts_with("HTTP/1.1 401 "), "POST {i}: {response}");
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        server.abort();
+        engine.shutdown().await;
         Ok(())
     }
 }
