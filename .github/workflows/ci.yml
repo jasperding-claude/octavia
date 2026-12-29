@@ -17,8 +17,49 @@ env:
 permissions:
   contents: read
 
+# 同一个 PR 有新推送时，取消这个 PR 还在排队或运行的旧一轮，只跑最新提交。
+# 推送到 main 和手动触发每轮单独成组，互不取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # PR 只改了文档时（docs/ 下的文件和仓库根目录的 .md），跳过构建和测试。
+  # 跳过的作业在 PR 上显示为 skipped，auto-merge 把 skipped 当作通过（docs/ci-self-hosted.md）。
+  # 只认这两处：子目录里的 .md 可能被代码引用（例如 include_str!），照常跑 CI。
+  # 推送到 main 和手动触发总是全量跑。
+  changes:
+    name: Detect docs-only changes
+    runs-on: [self-hosted, Linux, X64, octavia]
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Compare the PR with its base
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "Changed files:"; echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +168,8 @@ jobs:
 
   package:
     name: Linux x64 package smoke
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, Linux, X64, octavia]
     timeout-minutes: 90
     steps:

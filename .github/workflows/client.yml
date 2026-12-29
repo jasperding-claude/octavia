@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# 同一个 PR 有新推送时，取消这个 PR 还在排队或运行的旧一轮，只跑最新提交。
+# 推送到 main 和手动触发每轮单独成组，互不取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_INCREMENTAL: "0"
 

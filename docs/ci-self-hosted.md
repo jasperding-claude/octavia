@@ -21,6 +21,8 @@ workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, 
 - **不在 workflow 里 `sudo apt-get install`。** 自托管机器上的系统依赖按第 3 节预先装好；workflow 只检查是否齐全，缺了就报出缺哪个，直接失败。
 - **工具链版本跟仓库走。** Rust 由 rustup 按 `rust-toolchain.toml` 安装，机器上没有 rustup 时 CI 自动装到 runner 用户目录（不用 sudo）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。auto-merge 用的 `gh`、`jq` 和 Android 构建用的 Android SDK 也由 mise 安装，版本写在对应的 workflow 里：auto-merge 不检出仓库代码，读不到 `mise.toml`；Android SDK 不进 `mise.toml` 的原因见 3.3。两台机器不手工固定版本（2026-12-29 定）。
 - **系统包只装一次。** 编译器、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 这类和操作系统绑定的依赖 mise 管不了，按第 3 节用系统包管理器装一次（2026-12-28 定）。
+- **只改文档的 PR 不跑构建和测试。** PR 改动的文件全部在 `docs/` 下或是仓库根目录的 `.md`（`README.md`、`CLAUDE.md`、`AGENTS.md`）时，CI 只跑一个检测作业，`check` 和打包冒烟显示为 skipped，auto-merge 照常合并。子目录里的 `.md` 不算（可能被代码引用，例如模拟器驱动的 `README.md`）。推送到 `main` 和手动触发总是全量跑（2026-12-29 定）。
+- **同一个 PR 只跑最新提交。** CI 和 Client 按 PR 分组，PR 有新推送时自动取消这个 PR 旧的一轮（排队中或运行中都取消）。推送到 `main` 和手动触发的每一轮各自独立，不互相取消（2026-12-29 定）。
 - **控制磁盘。** 工作目录在两次运行之间保留，`target/` 会一直增长。每次作业开始时检查剩余空间，低于 15 GB 先清 `target/`；作业结束打印磁盘用量。
 - **浸泡期间停掉 runner。** 如果某台机器同时用来做阶段 1 的 72 小时浸泡，浸泡期间先停掉它的 runner 服务，避免 CI 干扰测试结果。
 - **只跑本仓库的代码。** 仓库是私有的，PR 只能来自有权限的协作者；不要把仓库改成公开，否则任何人提的 PR 都能在这两台机器上执行代码。
