@@ -36,6 +36,16 @@ jobs:
       LABEL: auto-merge
       BASE: main
     steps:
+      # gh 和 jq 由 mise 安装，不依赖 runner 机器上是否装了它们（docs/ci-self-hosted.md 第 2 节）。
+      # 这个作业不检出仓库代码（pull_request_target 下不运行 PR 的代码），读不到 mise.toml，
+      # 所以版本写在这里。
+      - name: gh and jq from mise
+        uses: jdx/mise-action@v2
+        with:
+          mise_toml: |
+            [tools]
+            gh = "2.108.0"
+            jq = "1.8.2"
       - name: Merge labeled PRs in order once CI passes
         run: |
           set -euo pipefail

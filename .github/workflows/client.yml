@@ -136,13 +136,6 @@ jobs:
           avail=$(df -g "$GITHUB_WORKSPACE" 2>/dev/null | awk 'NR==2{print $4}')
           [ -n "$avail" ] || avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
           if [ "$avail" -lt 15 ]; then rm -rf client/app/build; df -h "$GITHUB_WORKSPACE"; fi
-      - name: Android SDK present
-        if: matrix.target == 'apk --debug'
-        run: |
-          if [ -z "${ANDROID_HOME:-}" ]; then
-            echo "::error::ANDROID_HOME is not set on this runner (see docs/ci-self-hosted.md 3.1)"
-            exit 1
-          fi
       - name: Flutter from mise.toml (self-hosted)
         if: runner.environment == 'self-hosted' && matrix.target != 'apk --debug'
         uses: jdx/mise-action@v2
@@ -153,6 +146,38 @@ jobs:
         uses: jdx/mise-action@v2
         with:
           install_args: flutter java
+      - name: Android SDK (mise) and SDK packages (sdkmanager)
+        # Command-line tools come from mise (android-sdk); the packages below
+        # are installed into that SDK by sdkmanager and skipped when present.
+        # Versions follow Flutter 3.50.4's defaults (compileSdk/targetSdk 36,
+        # NDK 28.2.13676358). android-sdk is kept out of mise.toml on purpose:
+        # mise would set ANDROID_HOME in every developer's shell and hide the
+        # SDK they already have (docs/ci-self-hosted.md 3.3).
+        if: matrix.target == 'apk --debug'
+        env:
+          ANDROID_CMDLINE_TOOLS: '24.0'
+          ANDROID_PACKAGES: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358
+        run: |
+          set -euo pipefail
+          # sdkmanager and Gradle are Java programs and ignore HTTPS_PROXY;
+          # pass the runner's proxy to them as JVM system properties.
+          proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+          if [ -n "$proxy" ]; then
+            hp=${proxy#*://}; hp=${hp#*@}; hp=${hp%%/*}
+            opts="-Dhttp.proxyHost=${hp%:*} -Dhttp.proxyPort=${hp##*:} -Dhttps.proxyHost=${hp%:*} -Dhttps.proxyPort=${hp##*:} -Dhttp.nonProxyHosts=localhost|127.0.0.1"
+            export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$opts"
+            echo "JAVA_TOOL_OPTIONS=$JAVA_TOOL_OPTIONS" >> "$GITHUB_ENV"
+          fi
+          mise install "android-sdk@$ANDROID_CMDLINE_TOOLS"
+          sdk=$(mise where "android-sdk@$ANDROID_CMDLINE_TOOLS")
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          { echo "ANDROID_HOME=$sdk"; echo "ANDROID_SDK_ROOT=$sdk"; } >> "$GITHUB_ENV"
+          sdkmanager="$sdk/cmdline-tools/$ANDROID_CMDLINE_TOOLS/bin/sdkmanager"
+          # yes exits on SIGPIPE once sdkmanager stops reading; keep pipefail happy.
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          read -ra pkgs <<< "$ANDROID_PACKAGES"
+          "$sdkmanager" --install "${pkgs[@]}"
+          "$sdkmanager" --list_installed
       - working-directory: client/app
         run: flutter build ${{ matrix.target }}
 
