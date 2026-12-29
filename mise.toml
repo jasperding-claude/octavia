@@ -10,3 +10,11 @@ flutter = "3.50.4"  # Flutter 客户端、本地控制台、Web 控制台（阶�
 cmake = "3.31.12"  # 构建 open62541（OPC UA 互操作测试）和 Flutter Linux 桌面；4.x 不兼容 open62541 的旧 CMake 脚本
 ninja = "1.13.2"   # Flutter Linux 桌面构建
 java = "temurin-17.0.21+9"  # Android 构建（Gradle）
+# 开发与 CI 辅助工具（auto-merge.yml 里固定的 gh、jq 版本与这里一致）
+gh = "2.108.0"           # GitHub CLI：查看 PR、CI 运行
+jq = "1.8.2"             # 处理 gh 输出的 JSON
+actionlint = "1.7.12"    # 改 .github/workflows 后在本地检查
+
+[tasks.local-ci]
+description = "开 PR 前的本地 CI（GitHub 上不跑 CI），见 tools/local-ci.sh"
+run = "tools/local-ci.sh"

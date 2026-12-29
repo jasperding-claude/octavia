@@ -1,13 +1,16 @@
 name: CI
 
-# Linux 跑在自托管 runner 上（docs/ci-self-hosted.md）。
-# Windows 暂时没有自托管 runner，只在推送到 main 和手动触发时排到 GitHub 托管的 windows-latest，
-# 不作为 PR 的必需检查（PR 上这条腿不出现，不会挡住 auto-merge）。
+# GitHub 上不再自动跑 CI（2026-12-29 定）：PR 在开之前由本地 CI（tools/local-ci.sh，
+# `mise run local-ci`）把关，auto-merge 直接合并。这个 workflow 只保留手动触发
+# （Actions -> CI -> Run workflow），在自托管 runner 上复查用，见 docs/ci-self-hosted.md。
+# Windows 没有自托管 runner、托管 runner 受账单限制，勾选 windows 才跑这条腿。
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: 同时跑 Windows（GitHub 托管 runner，账单恢复后才能用）
+        type: boolean
+        default: false
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -23,10 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         # Windows has no self-hosted runner and GitHub-hosted runners are blocked
-        # by billing, so the Windows leg runs only when triggered by hand
-        # (Actions -> CI -> Run workflow). Put it back on push once a Windows
-        # runner exists or billing is fixed (docs/ci-self-hosted.md).
-        leg: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux","windows"]' || '["linux"]') }}
+        # by billing, so the Windows leg runs only when the windows input is ticked.
+        leg: ${{ fromJSON(inputs.windows && '["linux","windows"]' || '["linux"]') }}
     runs-on: ${{ matrix.leg == 'linux' && fromJSON('["self-hosted","Linux","X64","octavia"]') || 'windows-latest' }}
     timeout-minutes: 150
     steps:

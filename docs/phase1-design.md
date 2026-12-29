@@ -42,7 +42,7 @@
 octavia/
 ├── Cargo.toml                 # 工作区
 ├── rust-toolchain.toml        # Rust 版本与编译目标
-├── mise.toml                  # .NET、Python、Node、Flutter、CMake、Ninja、Java 版本
+├── mise.toml                  # .NET、Python、Node、Flutter、CMake、Ninja、Java、gh、jq、actionlint 版本
 ├── proto/                     # gRPC 契约：common / driver / storage / sink
 ├── wit/                       # Wasm 算子接口 octavia:processor@1.0.0
 ├── crates/
@@ -69,7 +69,7 @@ octavia/
 
 - 工具版本由仓库根目录的两个文件固定，开发机、Codex 所在容器和 CI 用同一套：
   - `rust-toolchain.toml`：Rust 版本、`rustfmt` 与 `clippy` 组件、`wasm32-wasip2`（官方算子）和 `wasm32-unknown-unknown`（`poc/` 的算子）编译目标。这是 Rust 版本的唯一来源，rustup 进入仓库目录时自动安装。
-  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）；2026-12-28 加 CMake、Ninja、Java（构建工具，版本跟仓库走）。
+  - `mise.toml`：.NET SDK（C# 驱动宿主）、Python（`tools/soak` 等脚本）、Node。开发辅助工具（如 Codex CLI）不放这里。不写 Rust，避免与 `rust-toolchain.toml` 重复；阶段 2 已在这里加 Flutter（2026-12-25，见阶段 2 设计第 2 节）；2026-12-28 加 CMake、Ninja、Java（构建工具，版本跟仓库走）；2026-12-29 加 gh、jq、actionlint（本地查看 PR 与 CI、检查 workflow，CI 不在 Ubuntu runner 上时在本地验证也用它们）。
   - 新环境的准备步骤：装好 rustup 与 mise，在仓库根目录执行 `mise trust && mise install`，并把 `~/.local/share/mise/shims` 加到 `PATH`。
   - CI（自托管 runner，见 `docs/ci-self-hosted.md`）用 `jdx/mise-action` 按同一份 `mise.toml` 安装；找不到 rustup 时自动装到 runner 用户目录。Windows 仍在托管 runner 上用 `actions/setup-dotnet`。
   - protoc 不需要安装，构建脚本用 `protoc-bin-vendored` 自带。C 编译器、pkg-config、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 等系统级依赖用系统包管理器安装，不交给 mise（2026-12-28 定：mise 只管能按用户目录安装、版本跟仓库走的工具）。
@@ -466,10 +466,10 @@ M8 只依赖 M3，可以和 M4–M7 交错进行。
 ### 12.1 工作方式
 
 - 每个里程碑开始前，我（Claude）把本文对应小节拆成交给 Codex 的任务说明：要改的 crate、接口、要写的单元测试、验收用例编号。
-- Codex 实现代码和单元测试，并自己运行构建、测试、clippy、fmt 等检查，跑通后交回；我根据 Codex 的报告和 PR 上的 CI 结果按验收文档逐条核对、审查代码（必要时抽查用例），未通过的退回修改。
+- Codex 实现代码和单元测试，并自己运行构建、测试、clippy、fmt 等检查，跑通后交回；我根据 Codex 的报告和本地 CI（`tools/local-ci.sh`）结果按验收文档逐条核对、审查代码（必要时抽查用例），未通过的退回修改。
 - 需要真实硬件的用例（验收文档里标为「现场」）由你执行，我准备步骤和记录表。
 - 一个里程碑同一时间只由一个会话负责，开工前先确认没有别的会话或打开的 PR 在做同一个里程碑，避免两套实现互相冲突。
-- 开 PR 前先把最新的 `main` 合入工作分支，解决冲突并重新通过构建、测试和验收后再提交；带 `auto-merge` 标签的 PR 按创建顺序自动合并，只合并 CI 通过且无冲突的；前面的 PR 没合并时后面的都不合并。
+- 开 PR 前先把最新的 `main` 合入工作分支，解决冲突，在本地跑 `mise run local-ci` 全部通过并验收后再推送；GitHub 上不再自动跑 CI（2026-12-29 定），带 `auto-merge` 标签的 PR 按创建顺序直接合并无冲突的；前面的 PR 没合并时后面的都不合并。
 
 ## 13. 待确认问题
 
