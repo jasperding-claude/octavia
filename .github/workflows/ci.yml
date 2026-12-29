@@ -1,13 +1,16 @@
 name: CI
 
-# Linux 跑在自托管 runner 上（docs/ci-self-hosted.md）。
-# Windows 暂时没有自托管 runner，只在推送到 main 和手动触发时排到 GitHub 托管的 windows-latest，
-# 不作为 PR 的必需检查（PR 上这条腿不出现，不会挡住 auto-merge）。
+# GitHub 上不再自动跑 CI（2026-12-29 定）：PR 在开之前由本地 CI（tools/local-ci.sh，
+# `mise run local-ci`）把关，auto-merge 直接合并。这个 workflow 只保留手动触发
+# （Actions -> CI -> Run workflow），在自托管 runner 上复查用，见 docs/ci-self-hosted.md。
+# Windows 没有自托管 runner、托管 runner 受账单限制，勾选 windows 才跑这条腿。
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: 同时跑 Windows（GitHub 托管 runner，账单恢复后才能用）
+        type: boolean
+        default: false
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -17,57 +20,14 @@ env:
 permissions:
   contents: read
 
-# 同一个 PR 有新推送时，取消这个 PR 还在排队或运行的旧一轮，只跑最新提交。
-# 推送到 main 和手动触发每轮单独成组，互不取消。
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  # PR 只改了文档时（docs/ 下的文件和仓库根目录的 .md），跳过构建和测试。
-  # 跳过的作业在 PR 上显示为 skipped，auto-merge 把 skipped 当作通过（docs/ci-self-hosted.md）。
-  # 只认这两处：子目录里的 .md 可能被代码引用（例如 include_str!），照常跑 CI。
-  # 推送到 main 和手动触发总是全量跑。
-  changes:
-    name: Detect docs-only changes
-    runs-on: [self-hosted, Linux, X64, octavia]
-    timeout-minutes: 10
-    outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 0
-      - name: Compare the PR with its base
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          docs_only=false
-          if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only "$BASE...$HEAD")
-            echo "Changed files:"; echo "$files"
-            if [ -n "$files" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
-              docs_only=true
-            fi
-          fi
-          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
-
   check:
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
         # Windows has no self-hosted runner and GitHub-hosted runners are blocked
-        # by billing, so the Windows leg runs only when triggered by hand
-        # (Actions -> CI -> Run workflow). Put it back on push once a Windows
-        # runner exists or billing is fixed (docs/ci-self-hosted.md).
-        leg: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux","windows"]' || '["linux"]') }}
+        # by billing, so the Windows leg runs only when the windows input is ticked.
+        leg: ${{ fromJSON(inputs.windows && '["linux","windows"]' || '["linux"]') }}
     runs-on: ${{ matrix.leg == 'linux' && fromJSON('["self-hosted","Linux","X64","octavia"]') || 'windows-latest' }}
     timeout-minutes: 150
     steps:
@@ -168,8 +128,6 @@ jobs:
 
   package:
     name: Linux x64 package smoke
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
     runs-on: [self-hosted, Linux, X64, octavia]
     timeout-minutes: 90
     steps:

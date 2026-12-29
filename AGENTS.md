@@ -27,7 +27,9 @@ cargo test --workspace
 
 改了 `processors/` 时，还要跑该工作区的 fmt、clippy（`--target wasm32-wasip2`）、test 和 `cargo build --release --target wasm32-wasip2`。
 
-CI 在 Linux 和 Windows 上都跑，平台相关的代码（文件权限、信号、命名管道）用 `cfg` 区分。
+交回前最后跑一遍 `tools/local-ci.sh`（`mise run local-ci`），它按改动范围依次执行与 CI 相同的全部检查，最后打印汇总；把汇总贴进报告。GitHub 上不再自动跑 CI，这一步就是 PR 的把关。
+
+代码仍要能在 Windows 上构建，平台相关的代码（文件权限、信号、命名管道）用 `cfg` 区分。
 
 改了 `client/`（Flutter 客户端，阶段 2 起）时，还要在对应目录跑：
 

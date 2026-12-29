@@ -14,3 +14,7 @@ java = "temurin-17.0.21+9"  # Android 构建（Gradle）
 gh = "2.108.0"           # GitHub CLI：查看 PR、CI 运行
 jq = "1.8.2"             # 处理 gh 输出的 JSON
 actionlint = "1.7.12"    # 改 .github/workflows 后在本地检查
+
+[tasks.local-ci]
+description = "开 PR 前的本地 CI（GitHub 上不跑 CI），见 tools/local-ci.sh"
+run = "tools/local-ci.sh"

@@ -1,26 +1,19 @@
 name: Client
 
+# GitHub 上不再自动跑（2026-12-29 定）：PR 由本地 CI（tools/local-ci.sh）把关。
+# 只保留手动触发（Actions -> Client -> Run workflow），用来在两台自托管 runner 上
+# 复查 macOS、iOS、Android 构建和 C3 帧耗时，这些本地 Linux 跑不了。
 # 自托管 runner 分工见 docs/ci-self-hosted.md。
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'client/**'
-      - '.github/workflows/client.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'client/**'
-      - '.github/workflows/client.yml'
+    inputs:
+      windows:
+        description: 同时构建 Windows（GitHub 托管 runner，账单恢复后才能用）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-# 同一个 PR 有新推送时，取消这个 PR 还在排队或运行的旧一轮，只跑最新提交。
-# 推送到 main 和手动触发每轮单独成组，互不取消。
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -117,8 +110,6 @@ jobs:
         run: df -h "$GITHUB_WORKSPACE"
 
   build:
-    # C0-05: Enable this matrix on PRs after its first green run so it won't block auto-merge.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -189,11 +180,10 @@ jobs:
         run: flutter build ${{ matrix.target }}
 
   build-windows:
-    # Runs only when triggered by hand (Actions -> Client -> Run workflow):
-    # there is no Windows self-hosted runner and GitHub-hosted runners are
-    # blocked by billing. Put it back on push once either is fixed
+    # Runs only when the windows input is ticked: there is no Windows
+    # self-hosted runner and GitHub-hosted runners are blocked by billing
     # (docs/ci-self-hosted.md).
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.windows
     name: Build windows
     runs-on: windows-latest
     timeout-minutes: 90
@@ -207,7 +197,6 @@ jobs:
 
   perf-macos:
     # C3 frame times need a GPU (docs/phase2-acceptance.md section 2).
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, macOS, ARM64, octavia]
     timeout-minutes: 60
     defaults:
