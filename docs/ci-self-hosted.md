@@ -13,13 +13,13 @@ workflow 里一律用完整标签选择 runner，例如 `runs-on: [self-hosted, 
 
 **长测（手动触发）。** `.github/workflows/long-tests.yml` 只能手动触发（Actions 页面 → Long tests → Run workflow），在 Ubuntu runner 上用 release 构建跑全部 `#[ignore]` 长测（M3-09、M3-01、M4-08、M6-01、M6-03、M6-06、M6-08、M8-01、M8-08、M8-15、M9-04、M10-06），默认参数下约 4 小时 20 分钟。可以只选部分用例、改时长；跑完在运行页面生成汇总表并上传日志。跑长测时 runner 被占用，其他 CI 会排队。
 
-**Windows 暂时没有 runner。** Windows 构建与测试只在推送到 `main` 和手动触发时排到 GitHub 托管的 `windows-latest`，不作为 PR 的必需检查；跑不起来不会挡住自动合并（未运行的作业算作跳过）。账单恢复或加了 Windows runner 后，再改回 PR 必需检查。
+**Windows 暂时没有 runner。** GitHub 托管 runner 因账单问题起不来，所以 Windows 检查（CI 的 `check (windows)`）和 Windows 构建（Client 的 `Build windows`）暂时只在手动触发时运行：Actions 页面选 CI 或 Client，点 Run workflow。PR 和推送到 `main` 都不跑它们，Actions 页面不会再出现这两项的失败。账单恢复或加了 Windows runner 后，先改回推送到 `main` 时运行，跑通后再改为 PR 必需检查（2026-12-28 定）。
 
 ## 2. 规则
 
 - **不在自托管机器上做破坏性清理。** 托管 runner 上为了腾空间删除 `/usr/share/dotnet` 等目录的步骤，只在 `runner.environment == 'github-hosted'` 时执行。
 - **不在 workflow 里 `sudo apt-get install`。** 自托管机器上的系统依赖按第 3 节预先装好；workflow 只检查是否齐全，缺了就报出缺哪个，直接失败。
-- **工具链版本跟仓库走。** Rust 由 rustup 按 `rust-toolchain.toml` 安装，机器上没有 rustup 时 CI 自动装到 runner 用户目录（不用 sudo）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。两台机器不手工固定版本。
+- **工具链版本跟仓库走。** Rust 由 rustup 按 `rust-toolchain.toml` 安装，机器上没有 rustup 时 CI 自动装到 runner 用户目录（不用 sudo）；.NET、Python、Node、Flutter、CMake、Ninja、Java 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。auto-merge 用的 `gh`、`jq` 和 Android 构建用的 Android SDK 也由 mise 安装，版本写在对应的 workflow 里：auto-merge 不检出仓库代码，读不到 `mise.toml`；Android SDK 不进 `mise.toml` 的原因见 3.3。两台机器不手工固定版本（2026-12-29 定）。
 - **系统包只装一次。** 编译器、系统库的开发包、Xvfb、密钥环、Mosquitto、socat、musl-tools 这类和操作系统绑定的依赖 mise 管不了，按第 3 节用系统包管理器装一次（2026-12-28 定）。
 - **控制磁盘。** 工作目录在两次运行之间保留，`target/` 会一直增长。每次作业开始时检查剩余空间，低于 15 GB 先清 `target/`；作业结束打印磁盘用量。
 - **浸泡期间停掉 runner。** 如果某台机器同时用来做阶段 1 的 72 小时浸泡，浸泡期间先停掉它的 runner 服务，避免 CI 干扰测试结果。
@@ -36,9 +36,9 @@ sudo apt-get update && sudo apt-get install -y build-essential git curl unzip cl
 ```
 
 - 关掉系统自带的 Mosquitto 服务，测试会自己起 broker。
-- rustup、CMake、Ninja、Java、.NET、Flutter、Node 都不用手工装：CI 第一次运行时自动装到 runner 用户目录。
+- rustup、CMake、Ninja、Java、.NET、Flutter、Node、Android SDK、`gh`、`jq` 都不用手工装：CI 第一次运行时自动装到 runner 用户目录。
 - Playwright 的 Chromium 由 CI 自动下载（不带系统依赖）。如果 Playwright 报缺系统库，在 `client/e2e` 里执行一次 `npx playwright install-deps chromium`（需要 sudo）。
-- Android 构建还需要 Android SDK（命令行工具即可），装好后在 runner 安装目录的 `.env` 里设置 `ANDROID_HOME`，并接受许可：`yes | sdkmanager --licenses`。不做 Android 构建可以先跳过，Android 作业只在推送到 main 时运行，失败不影响 PR。
+- Android SDK 不用手工装：Android 构建作业自己装，见 3.3。
 - 剩余磁盘建议 100 GB 以上。
 
 ### 3.2 Mac（Apple 芯片）
@@ -59,3 +59,20 @@ brew install cocoapods
 
 - **磁盘：** 每次 Flutter + Xcode 构建要占几 GB。如果这台 Mac 剩余空间不到 60 GB，Mac 上的作业就只在手动触发时运行。
 - **休眠：** runner 跑作业时 Mac 不能休眠，接电源时在「系统设置 → 电池」里关掉自动睡眠。
+
+### 3.3 Ubuntu 上的 Android SDK（构建 APK）
+
+不用手工安装。CI 的 `Build apk --debug` 作业自己装好 Android SDK（2026-12-29 定）：
+
+1. 命令行工具（`sdkmanager`）由 mise 的 `android-sdk` 安装，装在 runner 用户的家目录，不需要 sudo。
+2. SDK 组件由 `sdkmanager` 装进同一个 SDK，并自动接受许可协议：`platform-tools`、`platforms;android-36`、`build-tools;36.0.0`、`ndk;28.2.13676358`。版本按 Flutter 3.50.4 的默认值（compileSdk / targetSdk 36，NDK 28.2.13676358），写在 `.github/workflows/client.yml` 这一步的 `env` 里。已经装过的组件会跳过，第二次起这一步只要几秒。
+3. `sdkmanager` 和 Gradle 是 Java 程序，不读 `HTTPS_PROXY`。作业从 runner 的 `HTTPS_PROXY`（3.1 里配置的代理）算出主机和端口，通过 `JAVA_TOOL_OPTIONS` 传给它们，不用改 `~/.gradle/gradle.properties`。
+4. Java 17 照旧来自 `mise.toml`。
+
+第一次运行要下载约 3 GB（主要是 NDK），之后走本机缓存。SDK 和 Gradle 缓存合计约 6 GB，算在 3.1 建议的剩余磁盘里。
+
+**`android-sdk` 为什么不写进 `mise.toml`：** mise 装了它之后，会在仓库目录里把 `ANDROID_HOME` 指向自己的 SDK。开发者本机如果已经用 Android Studio 装了 SDK，进到仓库目录后就会被换成一个只有命令行工具、没接受过许可的 SDK，本地构建反而失败。所以它只在 CI 这一步里安装。
+
+如果 runner 的 `.env` 里以前按旧步骤设过 `ANDROID_HOME`，可以删掉：作业会用 mise 装的 SDK 覆盖它。
+
+这一步只构建 APK，不在 Android 上运行测试。在模拟器上跑测试还需要 KVM 和模拟器镜像，等 E 组需要验证 Android 上的行为时再加，做成只能手动触发的 workflow。

@@ -22,7 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux","windows"]') }}
+        # Windows has no self-hosted runner and GitHub-hosted runners are blocked
+        # by billing, so the Windows leg runs only when triggered by hand
+        # (Actions -> CI -> Run workflow). Put it back on push once a Windows
+        # runner exists or billing is fixed (docs/ci-self-hosted.md).
+        leg: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux","windows"]' || '["linux"]') }}
     runs-on: ${{ matrix.leg == 'linux' && fromJSON('["self-hosted","Linux","X64","octavia"]') || 'windows-latest' }}
     timeout-minutes: 150
     steps:
