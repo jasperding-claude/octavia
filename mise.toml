@@ -1,7 +1,11 @@
-# Octavia 项目用到的技术版本，进入仓库目录后执行 `mise install` 安装。
-# Rust 的版本、组件和 Wasm 目标以 rust-toolchain.toml 为准（rustup 读取；mise 管 Rust 时也走 rustup，同样以它为准）。
+# Octavia 项目用到的技术版本，进入仓库目录后执行 `mise install` 安装（包括 Rust）。
+# Rust 也由 mise 安装，但版本、组件和 Wasm 目标只写在 rust-toolchain.toml：下面的设置让 mise 读取它，
+# 没有 rustup 时 mise 会先装好 rustup。改了 rust-toolchain.toml 之后要重新执行一次 mise install。
 # 系统级依赖（C 编译器、pkg-config、GTK/libsecret 开发库、Xvfb、密钥环、Mosquitto、socat、musl-tools、Docker）
 # 不归 mise 管，用系统包管理器安装，见 docs/phase1-design.md 第 2 节和 docs/ci-self-hosted.md。
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
 [tools]
 dotnet = "10"     # C# 驱动宿主
 python = "3.13"   # tools/soak 报告脚本等
