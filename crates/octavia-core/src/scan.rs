@@ -53,7 +53,10 @@ impl Group {
         }
     }
     fn pulse(&self) {
-        *self.beat.lock() = Instant::now()
+        // A tick already pending when the test freeze begins must not extend liveness.
+        if !self.freeze.load(Relaxed) {
+            *self.beat.lock() = Instant::now();
+        }
     }
 }
 pub(super) struct DeviceTask {
@@ -132,22 +135,16 @@ impl DeviceTask {
                         let current = groups.borrow_and_update().clone();
                         let mut tasks = JoinSet::new();
                         let (tx, mut rx) = mpsc::unbounded_channel();
-                        let mut handles = HashMap::new();
+                        let mut scans = Vec::with_capacity(current.len());
                         self.stats
                             .lock()
                             .groups
                             .retain(|k, _| current.iter().any(|g| &g.name == k));
                         for g in &current {
-                            g.pulse();
-                            handles.insert(
-                                g.name.clone(),
-                                tasks.spawn(self.clone().scan(
-                                    g.clone(),
-                                    client.clone(),
-                                    max,
-                                    tx.clone(),
-                                )),
-                            );
+                            let task =
+                                self.clone()
+                                    .scan(g.clone(), client.clone(), max, tx.clone());
+                            scans.push((g, tasks.spawn(task), Instant::now()));
                         }
                         let mut watchdog = interval(self.options.watchdog_period);
                         let mut failures = 0;
@@ -159,12 +156,16 @@ impl DeviceTask {
                                 if failures >= 3 { break true }
                             }
                             _ = watchdog.tick() => {
-                                for g in &current {
-                                    if g.beat.lock().elapsed() < self.options.stall_timeout { continue }
-                                    handles[&g.name].abort();
-                                    g.pulse();
-                                    let task = self.clone().scan(g.clone(), client.clone(), max, tx.clone());
-                                    handles.insert(g.name.clone(), tasks.spawn(task));
+                                for (g, handle, started) in &mut scans {
+                                    // Throttle replacement attempts independently of scan progress.
+                                    let limit = self.options.stall_timeout;
+                                    if started.elapsed() < limit || g.beat.lock().elapsed() < limit {
+                                        continue;
+                                    }
+                                    handle.abort();
+                                    let task = self.clone().scan((*g).clone(), client.clone(), max, tx.clone());
+                                    *handle = tasks.spawn(task);
+                                    *started = Instant::now();
                                     event(&self.id, &self.events, EventKind::System, serde_json::json!({"watchdog":g.name}));
                                 }
                             }

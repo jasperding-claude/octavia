@@ -148,7 +148,7 @@ sudo ./verify.sh m10-03
 
 脚本写一个临时的 systemd 覆盖，让引擎以开发模式启动，60 秒后停止采集（`--test-stall-after 60`，进程还在但不再向 systemd 报告存活）。记录每次「停住 → 被 systemd 杀掉重启」用了多少秒，连续看 2 次，然后删掉覆盖、恢复正常运行，再观察 2 分钟确认稳定。覆盖无论成功、失败还是被 Ctrl-C 打断都会删掉。
 
-通过标准：每次停住到被重启不超过 30 秒（`WatchdogSec=30`），`NRestarts` 随之增加，日志里有 `Watchdog timeout`，恢复后稳定运行。
+通过标准：每次停住到被重启不超过 30 秒（`WatchdogSec=20`，最晚约 25 秒），`NRestarts` 随之增加，日志里有 `Watchdog timeout`，恢复后稳定运行。
 
 ## 5. M7-08 第三方 MCP 客户端
 

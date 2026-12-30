@@ -533,3 +533,66 @@ async fn ac_m3_apply_restart_channel() {
     assert_eq!(online, ["left", "left", "right"]);
     c.shutdown().await;
 }
+
+#[tokio::test]
+async fn ac_m10_03_scan_restart_requires_progress() {
+    let options = Options {
+        watchdog_period: Duration::from_millis(50),
+        stall_timeout: Duration::from_secs(1),
+        ..Default::default()
+    };
+    let (c, mut rx, _tmp) = start_with(doc(vec![device("d", 1, 40, json!({}))]), options).await;
+    poll(|| c.stats()["d"].total.samples > 1).await;
+    let stale = Duration::from_millis(500);
+    async fn restart(rx: &mut mpsc::Receiver<Event>) -> Event {
+        timeout(Duration::from_secs(4), async {
+            loop {
+                let e = rx.recv().await.unwrap();
+                if e.kind == octavia_sdk::EventKind::System
+                    && e.source == "d"
+                    && e.payload["watchdog"] == "a"
+                {
+                    return e;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    // A one-shot stall clears when the replacement task starts scanning.
+    c.stall_scan_for_test("d", "a");
+    poll(|| !c.liveness(stale)).await;
+    restart(&mut rx).await;
+    let samples = c.stats()["d"].total.samples;
+    poll(|| c.stats()["d"].total.samples > samples && c.liveness(stale)).await;
+
+    // A persistent freeze survives replacement, including repeated retries.
+    c.stall_scans_for_test();
+    let first = restart(&mut rx).await;
+    assert!(!c.liveness(stale));
+    let second = restart(&mut rx).await;
+    assert!(!c.liveness(stale));
+    assert!(second.ts - first.ts >= 990);
+    c.shutdown().await;
+}
+
+#[tokio::test]
+async fn ac_m10_03_idle_scan_liveness_without_sinks() {
+    let mut idle = device("idle", 1, 5000, json!({}));
+    idle["points"][0]["address"] = json!("const(v=1)");
+    let (c, _rx, _tmp) = start(doc(vec![idle])).await;
+    poll(|| c.stats()["idle"].total.samples > 0).await;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(12) {
+        assert_eq!(c.stats()["idle"].state, State::Online);
+        assert!(
+            c.liveness(Duration::from_secs(2)),
+            "idle at {:?}",
+            started.elapsed()
+        );
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert!(c.stats()["idle"].total.samples >= 3);
+    c.shutdown().await;
+}

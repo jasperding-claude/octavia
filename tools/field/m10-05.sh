@@ -21,7 +21,8 @@ CMD="${1:-}"
 STATE_DIR=$FIELD_STATE_ROOT/m10-05
 STATE="$STATE_DIR/state"
 UNIT=octavia-soak-driver
-SOAK="${SOAK_DIR:-/root/soak}"
+# 浸泡记录目录以 field.env 的 SOAK_DIR 为准，所以在 load_env 之后再定（见文件末尾的 case）
+SOAK=/root/soak
 SOAKSH="$FIELD_DIR/../soak/soak.sh"
 [ -f "$SOAKSH" ] || SOAKSH="$FIELD_DIR/soak/soak.sh"
 
@@ -336,10 +337,10 @@ cmd_abort() {
 }
 
 case "$CMD" in
-  start) load_env; cmd_start "$@" ;;
-  run) load_env; cmd_run ;;
-  status) load_env; cmd_status ;;
-  mark) load_env; mark "$@" ;;
-  abort) load_env; cmd_abort ;;
+  start) load_env; SOAK="${SOAK_DIR:-/root/soak}"; cmd_start "$@" ;;
+  run) load_env; SOAK="${SOAK_DIR:-/root/soak}"; cmd_run ;;
+  status) load_env; SOAK="${SOAK_DIR:-/root/soak}"; cmd_status ;;
+  mark) load_env; SOAK="${SOAK_DIR:-/root/soak}"; mark "$@" ;;
+  abort) load_env; SOAK="${SOAK_DIR:-/root/soak}"; cmd_abort ;;
   *) usage; exit 2 ;;
 esac
