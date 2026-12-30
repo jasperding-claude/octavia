@@ -151,7 +151,8 @@ def systemctl():
             "MainPID": u["pid"] if u["active"] == "active" else 0,
             "NRestarts": u["restarts"],
             "ExecMainStartTimestamp": time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(u["start"])),
-            "WatchdogUSec": "20s",
+            "WatchdogUSec": "15s",
+            "TimeoutAbortUSec": "5s",
             "User": "octavia",
         }.get(prop, "")
         print(value)

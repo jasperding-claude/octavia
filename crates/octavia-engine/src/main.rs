@@ -301,18 +301,20 @@ mod tests {
 
     #[test]
     fn ac_m10_03_watchdog_timing() {
-        for (usec, interval_ms, stale_secs) in [
-            (200_000, 100, 2),
-            (2_000_000, 500, 2),
-            (12_000_000, 3000, 3),
-            (20_000_000, 5000, 5),
-            (30_000_000, 7500, 5),
+        for (usec, interval_ms, stale_ms) in [
+            (200_000, 100, 2000),
+            (2_000_000, 500, 2000),
+            (12_000_000, 3000, 3000),
+            // The packaged unit uses WatchdogSec=15.
+            (15_000_000, 3750, 3750),
+            (20_000_000, 5000, 5000),
+            (30_000_000, 7500, 5000),
         ] {
             assert_eq!(
                 watchdog_timing(usec),
                 (
                     Duration::from_millis(interval_ms),
-                    Duration::from_secs(stale_secs)
+                    Duration::from_millis(stale_ms)
                 )
             );
         }

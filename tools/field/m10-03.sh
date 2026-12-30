@@ -28,7 +28,6 @@ DROPIN="$DROPIN_DIR/zz-field-stall.conf"
 LIMIT=32 # 验收上限 30 秒，加 2 秒误差
 
 svc_active || die "服务没有在运行，先运行 install.sh"
-check "单元配置了 WatchdogSec=20" test "$(unit_prop WatchdogUSec)" = 20s
 
 revert() {
   rm -f "$DROPIN"
@@ -48,6 +47,9 @@ EOF
 step "write override" cat "$DROPIN"
 step "daemon-reload" systemctl daemon-reload
 step "restart with stall override" systemctl restart octavia
+# 重启之后再检查单元设置：systemctl show 显示的是已加载的设置
+check "单元配置了 WatchdogSec=15" test "$(unit_prop WatchdogUSec)" = 15s
+check "单元配置了 TimeoutAbortSec=5（看门狗终止后最多等 5 秒生成崩溃转储）" test "$(unit_prop TimeoutAbortUSec)" = 5s
 
 # 每个周期：记下启动时刻（ExecMainStartTimestamp），停住时刻 = 启动 + STALL 秒，
 # 等 MainPID 变化（被看门狗杀掉并重启），重启时刻 - 停住时刻就是看门狗反应时间。
@@ -71,6 +73,12 @@ while [ "$n" -lt "$CYCLES" ]; do
   fi
   restarted=$(start_ts)
   took=$((restarted - started - STALL))
+  # 拆成两段：停住 → systemd 判定超时（引擎停止心跳 + WatchdogSec），超时 → 重新拉起（终止进程、崩溃转储、RestartSec）
+  timeout_at=$(journalctl -u octavia --since "@$((started + STALL))" -o short-unix --no-pager 2>/dev/null |
+    grep -m1 -i 'watchdog timeout' | cut -d. -f1)
+  if [ -n "$timeout_at" ] && [ "$timeout_at" -ge "$((started + STALL))" ] 2>/dev/null; then
+    note "第 $((n + 1)) 次：停住 → 判定超时 $((timeout_at - started - STALL)) 秒，判定超时 → 重新拉起 $((restarted - timeout_at)) 秒"
+  fi
   [ "$took" -gt "$worst" ] && worst=$took
   if [ "$took" -le "$LIMIT" ]; then
     record PASS "第 $((n + 1)) 次停住后被重启" "停住到重启 ${took} 秒（上限 30 秒）"
