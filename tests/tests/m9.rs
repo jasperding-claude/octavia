@@ -293,13 +293,21 @@ async fn recovery(seconds: u64) {
     assert_eq!(replay_addr, addr);
     let mut reader = subscribe(addr).await;
     let mut received = vec![];
-    for _ in &expected {
-        received.push(reader.get("d/p").await.1["ts"].as_i64().unwrap())
+    let mut skipped = 0;
+    while received.len() < expected.len() {
+        let ts = reader.get("d/p").await.1["ts"].as_i64().unwrap();
+        // QoS 1 may replay one unacknowledged publish from just before the cut.
+        if received.is_empty() && ts < expected[0] {
+            skipped += 1;
+            assert!(skipped <= 1, "multiple pre-outage samples replayed");
+            continue;
+        }
+        received.push(ts);
     }
     assert_eq!(received, expected);
     assert!(reader.get("d/p").await.1["ts"].as_i64().unwrap() > expected[expected.len() - 1]);
     eprintln!(
-        "M9-04 outage {seconds}s, collected {}, replayed {}",
+        "M9-04 outage {seconds}s, collected {}, replayed {}, skipped {skipped} pre-outage",
         expected.len(),
         received.len()
     );
