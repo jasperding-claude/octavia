@@ -545,8 +545,11 @@ fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Res
                 if !install_dir.is_absolute() {
                     bail!("install directory must be absolute")
                 }
+                // The user may not exist yet; that is the case handled here, not an error to print.
                 if !Command::new("id")
                     .args(["-u", "octavia"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status()?
                     .success()
                 {
@@ -575,9 +578,15 @@ fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Res
                 let status = Command::new("systemctl").args(["daemon-reload"]).status()?;
                 anyhow::ensure!(status.success(), "systemctl daemon-reload failed");
                 let status = Command::new("systemctl")
-                    .args(["enable", "--now", "octavia"])
+                    .args(["enable", "octavia"])
                     .status()?;
-                anyhow::ensure!(status.success(), "systemctl enable --now failed");
+                anyhow::ensure!(status.success(), "systemctl enable failed");
+                // Restart, not just start: on a reinstall the old engine keeps running the
+                // replaced binary and the old unit settings until it is restarted.
+                let status = Command::new("systemctl")
+                    .args(["restart", "octavia"])
+                    .status()?;
+                anyhow::ensure!(status.success(), "systemctl restart failed");
             }
             "uninstall" => {
                 let _ = Command::new("systemctl")
@@ -740,7 +749,8 @@ mod tests {
             let u =
                 octavia_config::systemd_service_unit(Path::new("/usr/bin")).expect("absolute path");
             assert!(u.contains("Type=notify"));
-            assert!(u.contains("WatchdogSec=20"));
+            assert!(u.contains("WatchdogSec=15"));
+            assert!(u.contains("TimeoutAbortSec=5"));
             assert!(u.contains("Restart=always"));
             assert!(u.contains("User=octavia"));
             assert!(u.contains("ExecStart=/usr/bin/octavia-engine run --data-dir /var/lib/octavia"));
