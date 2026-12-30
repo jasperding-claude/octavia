@@ -41,7 +41,7 @@ as_builder() {
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
     local home
     home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-    sudo -u "$SUDO_USER" -H env PATH="$home/.local/bin:$home/.local/share/mise/shims:$home/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
+    sudo -u "$SUDO_USER" -H env PATH="$home/.local/bin:$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
       HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" https_proxy="${https_proxy:-}" http_proxy="${http_proxy:-}" \
       bash -c 'cd "$0" && "$@"' "$REPO" "$@"
   else

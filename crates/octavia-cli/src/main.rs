@@ -756,15 +756,22 @@ mod tests {
             assert!(u.contains("ExecStart=/usr/bin/octavia-engine run --data-dir /var/lib/octavia"));
             assert!(octavia_config::systemd_service_unit(Path::new("relative")).is_err());
         }
+        // An absolute path on the platform running the test ("/opt/octavia" has no
+        // drive letter, so Windows does not treat it as absolute).
+        let (install, data) = if cfg!(windows) {
+            (
+                Path::new(r"C:\Octavia"),
+                Path::new(r"C:\ProgramData\Octavia"),
+            )
+        } else {
+            (Path::new("/opt/octavia"), Path::new("/var/lib/octavia"))
+        };
         assert_eq!(
-            windows_service_definition(Path::new("/opt/octavia"), Path::new("/var/lib/octavia"))
+            windows_service_definition(install, data)
                 .expect("definition")
                 .restart_delays_ms,
             [2_000, 2_000, 10_000]
         );
-        assert!(
-            windows_service_definition(Path::new("relative"), Path::new("/var/lib/octavia"))
-                .is_err()
-        );
+        assert!(windows_service_definition(Path::new("relative"), data).is_err());
     }
 }

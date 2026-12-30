@@ -125,7 +125,8 @@ jobs:
         run: |
           # Some tests (M9 Mosquitto) need USER.
           export USER="${USER:-$(id -un 2>/dev/null || echo runner)}"
-          cargo test --workspace
+          # Report every failing test binary, not only the first one.
+          cargo test --workspace --no-fail-fast
       - if: runner.os == 'Linux'
         run: cargo fmt --all --check --manifest-path processors/Cargo.toml
       - if: runner.os == 'Linux'

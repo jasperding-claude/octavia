@@ -386,6 +386,7 @@ async fn tls(mosquitto: bool) {
             ""
         };
         let mut listening_addr = None;
+        let mut last_error = String::new();
         for _ in 0..5 {
             let addr = free_addr().await;
             let cfg = root.join("mosquitto.conf");
@@ -394,9 +395,34 @@ async fn tls(mosquitto: bool) {
                 .current_dir(root)
                 .arg("-c")
                 .arg(cfg)
+                .stderr(std::process::Stdio::piped())
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
+            // Drain stderr continuously (a full pipe would block mosquitto) and keep the
+            // tail for the failure message.
+            let stderr_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            if let Some(mut stderr) = process.stderr.take() {
+                let tail = stderr_tail.clone();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncReadExt;
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = stderr.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        let mut t = tail.lock().unwrap();
+                        t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                        let excess = t.len().saturating_sub(4096);
+                        if excess > 0 {
+                            let cut = (excess..t.len())
+                                .find(|&i| t.is_char_boundary(i))
+                                .unwrap_or(0);
+                            t.drain(..cut);
+                        }
+                    }
+                });
+            }
             let listening = timeout(Duration::from_secs(15), async {
                 loop {
                     if process.try_wait().unwrap().is_some() {
@@ -415,9 +441,16 @@ async fn tls(mosquitto: bool) {
                 listening_addr = Some(addr);
                 break;
             }
+            // Keep mosquitto's own explanation for the failure message.
+            let _ = process.kill().await;
+            sleep(Duration::from_millis(100)).await;
+            last_error = stderr_tail.lock().unwrap().clone();
         }
-        let addr = listening_addr
-            .unwrap_or_else(|| panic!("mosquitto did not start listening after several ports"));
+        let addr = listening_addr.unwrap_or_else(|| {
+            panic!(
+                "mosquitto did not start listening after several ports; last stderr:\n{last_error}"
+            )
+        });
         (addr, None)
     } else {
         let path = |s: &str| root.join(s).to_string_lossy().into_owned();
