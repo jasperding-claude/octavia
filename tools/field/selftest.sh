@@ -317,6 +317,23 @@ test_soak_report() {
   has "$(latest_log soak-report)" "RESULT:"
 }
 
+test_package() {
+  export FIELD_REPO="$SANDBOX/repo"
+  mkdir -p "$FIELD_REPO"
+  : >"$FIELD_REPO/Cargo.toml"
+  : >"$FIELD_REPO/mise.toml"
+  run package.sh --env "$ENV" --target musl || fail "rc $?: $(tail -n 30 "$SANDBOX/run.out")"
+  local log
+  log=$(latest_log package)
+  has "$log" "\[PASS\] 安装包已生成"
+  has "$ENV" "^OCTAVIA_PACKAGE=$FIELD_REPO/target/package/octavia-0.1.0-x86_64-unknown-linux-musl.tar.gz$"
+  has "$log" "RESULT: PASS"
+  # 自动选择：本机 glibc 决定 gnu 还是 musl，两种都可以，但必须写进 field.env
+  run package.sh --env "$ENV" || fail "auto target rc $?"
+  grep -qE "^OCTAVIA_PACKAGE=$FIELD_REPO/target/package/octavia-0.1.0-x86_64-unknown-linux-(gnu|musl).tar.gz$" "$ENV" || fail "auto target not written"
+  [ "$(grep -c '^OCTAVIA_PACKAGE=' "$ENV")" = 1 ] || fail "OCTAVIA_PACKAGE duplicated"
+}
+
 test_push() {
   export HOME="$SANDBOX/home"
   cp "$ENV" "$SANDBOX/push.env"
@@ -372,6 +389,7 @@ t m10-05-soak test_m10_05_soak_with_reboot
 t m10-05-abort test_m10_05_abort
 t soak-sim test_soak_sim
 t soak-report test_soak_report
+t package test_package
 t push test_push
 t verify test_verify_run_and_clean
 

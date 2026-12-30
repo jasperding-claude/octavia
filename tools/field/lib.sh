@@ -132,7 +132,9 @@ field_init() {
   load_env
   if [ -z "${FIELD_LOG:-}" ]; then
     FIELD_LOG_DIR="${FIELD_LOG_DIR:-$FIELD_DIR/logs}"
-    mkdir -p "$FIELD_LOG_DIR"
+    mkdir -p "$FIELD_LOG_DIR" 2>/dev/null
+    # 之前用 sudo 跑过的话日志目录属于 root：提示用 sudo，而不是悄悄丢掉日志
+    [ -w "$FIELD_LOG_DIR" ] || die "日志目录 $FIELD_LOG_DIR 不可写，请用 sudo 运行"
     FIELD_LOG="$FIELD_LOG_DIR/$FIELD_CASE-$(hostname)-$(date -u +%Y%m%d-%H%M%S).log"
     FIELD_NEW_LOG=1
   else

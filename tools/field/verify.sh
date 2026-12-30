@@ -7,7 +7,7 @@
 #       --force        也停掉进行中的浸泡或等待重启后继续的测试，删除它们的状态和浸泡原始数据
 #       --engine-data  卸载 Octavia 并删除引擎数据（浸泡结束、报告出来之后用，会再问一次）
 #       --all          以上全部，并删除拷到网关上的脚本目录（只在 push.sh 拷过去的副本里生效）
-# 用例：install m10-02 m10-03 m7-08 m8-04 m8-10 soak-sim m10-05 soak-report push
+# 用例：package push install m10-02 m10-03 m7-08 m8-04 m8-10 soak-sim m10-05 soak-report
 # 这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
 FIELD_DIR=$(cd "$(dirname "$0")" && pwd)
 # 引擎数据目录和浸泡目录以 field.env 为准（没有就用默认值）
@@ -25,6 +25,7 @@ say() { printf '%s\n' "$*"; }
 list() {
   cat <<'EOF'
 用例         在哪台机器上运行                    说明
+package      有仓库的 Linux 机器（仓库里）       构建安装包，路径自动写进 field.env（--target gnu|musl）
 push         你的电脑（仓库里）                  把脚本拷到网关；--package 带上安装包，--soak 带上浸泡配置
 install      网关                                安装为 systemd 服务并检查（--clean 先清空）
 m10-02       网关                                服务自启：强杀进程、重启网关后自动恢复（会重启网关）
@@ -42,7 +43,7 @@ run_case() {
   local c="$1" script rc
   shift
   case "$c" in
-    push | install | m10-02 | m10-03 | m7-08 | m8-04 | m8-10 | soak-sim | m10-05 | soak-report) ;;
+    package | push | install | m10-02 | m10-03 | m7-08 | m8-04 | m8-10 | soak-sim | m10-05 | soak-report) ;;
     *) say "未知用例：$c"; list; exit 2 ;;
   esac
   script="$FIELD_DIR/$c.sh"
