@@ -415,6 +415,11 @@ def cargo():
     s = load()
     log_call(s)
     save(s)
+    if "package" in ARGS:
+        target = ARGS[ARGS.index("--target") + 1]
+        os.makedirs("target/package", exist_ok=True)
+        with open(f"target/package/octavia-0.1.0-{target}.tar.gz", "w") as f:
+            f.write("fake package")
     if "soak-config" in ARGS:
         out = ARGS[ARGS.index("--out") + 1]
         ids = [f"mb0{i}" for i in range(8)] + ["sim00", "sim01", "host"]
@@ -424,6 +429,17 @@ def cargo():
             ids.append("sim-extra")
         with open(out, "w") as f:
             f.write("channels:\n" + "".join(f"  - id: {i}\n" for i in ids))
+    return 0
+
+
+def mise():
+    # `mise exec -- <cmd>` runs the command; everything else (install, trust) is a no-op.
+    if "--" in ARGS:
+        cmd = ARGS[ARGS.index("--") + 1 :]
+        os.execvp(cmd[0], cmd)
+    s = load()
+    log_call(s)
+    save(s)
     return 0
 
 
@@ -456,6 +472,7 @@ HANDLERS = {
     "usermod": usermod,
     "cargo": cargo,
     "ss": ss,
+    "mise": mise,
     "mosquitto": nothing,
     "mosquitto_sub": nothing,
     "wall": nothing,
