@@ -71,11 +71,20 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q socat mosquitto clang pkg-config
-          # Ubuntu's AppArmor profile for mosquitto only allows config files under
-          # /etc/mosquitto; the M9 tests start brokers with configs in temp dirs.
-          if [ -f /etc/apparmor.d/usr.sbin.mosquitto ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.mosquitto
-          fi
+          # Ubuntu ships an AppArmor profile for mosquitto that only allows config files
+          # under /etc/mosquitto; the M9 tests start brokers with configs in temp dirs.
+          # The profile's file name differs between releases, so unload any match.
+          . /etc/os-release && echo "runner OS: $PRETTY_NAME"
+          for profile in /etc/apparmor.d/*mosquitto*; do
+            [ -f "$profile" ] || continue
+            echo "unloading AppArmor profile $profile"
+            sudo apparmor_parser -R "$profile" || true
+          done
+          sudo aa-status 2>/dev/null | grep -i mosquitto || echo "no mosquitto AppArmor profile loaded"
+          # Show directly whether mosquitto can read a config outside /etc.
+          cfg=$(mktemp -d)/probe.conf
+          printf 'listener 18999 127.0.0.1\nallow_anonymous true\n' > "$cfg"
+          timeout 3 mosquitto -c "$cfg" || true
           # A full workspace build needs about 30 GB. Free the root disk and put the
           # build outputs on the runner's larger /mnt disk; the symlinks keep every
           # path that uses target/ (xtask, test fixtures) unchanged.
