@@ -740,7 +740,7 @@ mod tests {
             let u =
                 octavia_config::systemd_service_unit(Path::new("/usr/bin")).expect("absolute path");
             assert!(u.contains("Type=notify"));
-            assert!(u.contains("WatchdogSec=30"));
+            assert!(u.contains("WatchdogSec=20"));
             assert!(u.contains("Restart=always"));
             assert!(u.contains("User=octavia"));
             assert!(u.contains("ExecStart=/usr/bin/octavia-engine run --data-dir /var/lib/octavia"));

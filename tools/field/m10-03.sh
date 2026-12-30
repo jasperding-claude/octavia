@@ -25,10 +25,10 @@ DIR="${OCTAVIA_INSTALL_DIR:-/opt/octavia}"
 DATA="${OCTAVIA_DATA:-/var/lib/octavia}"
 DROPIN_DIR=$SYSTEMD_DIR/octavia.service.d
 DROPIN="$DROPIN_DIR/zz-field-stall.conf"
-LIMIT=32 # WatchdogSec=30，加 2 秒误差
+LIMIT=32 # 验收上限 30 秒，加 2 秒误差
 
 svc_active || die "服务没有在运行，先运行 install.sh"
-check "单元配置了 WatchdogSec=30" test "$(unit_prop WatchdogUSec)" = 30s
+check "单元配置了 WatchdogSec=20" test "$(unit_prop WatchdogUSec)" = 20s
 
 revert() {
   rm -f "$DROPIN"

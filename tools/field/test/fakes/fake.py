@@ -103,7 +103,7 @@ def engine_tick(s):
             os.kill(u["pid"], signal.SIGKILL)
         except OSError:
             pass
-        s["journal"].append("octavia.service: Watchdog timeout (limit 30s)!")
+        s["journal"].append("octavia.service: Watchdog timeout (limit 20s)!")
         u["start"] = u["start"] + stall + 3
         u["pid"] = spawn()
         u["restarts"] += 1
@@ -151,7 +151,7 @@ def systemctl():
             "MainPID": u["pid"] if u["active"] == "active" else 0,
             "NRestarts": u["restarts"],
             "ExecMainStartTimestamp": time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(u["start"])),
-            "WatchdogUSec": "30s",
+            "WatchdogUSec": "20s",
             "User": "octavia",
         }.get(prop, "")
         print(value)

@@ -133,20 +133,20 @@ async fn run_engine(
     let watchdog = std::env::var("WATCHDOG_USEC")
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
-    if watchdog.is_some() || test_stall_after.is_some() {
-        let interval = watchdog
-            .map(|u| Duration::from_micros(u / 2).max(Duration::from_millis(100)))
-            .unwrap_or(Duration::from_millis(500));
-        let watchdog_engine = engine.clone();
-        let stale_after = interval;
+    if let Some(seconds) = test_stall_after {
+        let test_engine = engine.clone();
         tokio::spawn(async move {
-            let started = tokio::time::Instant::now();
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            test_engine.stall_scans_for_test().await;
+        });
+    }
+    if let Some(usec) = watchdog {
+        let (interval, stale_after) = watchdog_timing(usec);
+        let watchdog_engine = engine.clone();
+        tokio::spawn(async move {
             let mut tick = tokio::time::interval(interval);
             loop {
                 tick.tick().await;
-                if test_stall_after.is_some_and(|s| started.elapsed() >= Duration::from_secs(s)) {
-                    watchdog_engine.stall_scans_for_test().await;
-                }
                 if watchdog_engine.core_liveness(stale_after).await {
                     sd_notify("WATCHDOG=1");
                 }
@@ -199,6 +199,12 @@ async fn main() -> Result<()> {
     };
     run_engine(run, None).await
 }
+fn watchdog_timing(usec: u64) -> (Duration, Duration) {
+    let interval = Duration::from_micros(usec / 4).max(Duration::from_millis(100));
+    let stale_after = interval.clamp(Duration::from_secs(2), Duration::from_secs(5));
+    (interval, stale_after)
+}
+
 fn sd_notify(message: &str) {
     #[cfg(not(unix))]
     let _ = message;
@@ -292,6 +298,25 @@ mod tests {
         os::unix::net::UnixDatagram,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn ac_m10_03_watchdog_timing() {
+        for (usec, interval_ms, stale_secs) in [
+            (200_000, 100, 2),
+            (2_000_000, 500, 2),
+            (12_000_000, 3000, 3),
+            (20_000_000, 5000, 5),
+            (30_000_000, 7500, 5),
+        ] {
+            assert_eq!(
+                watchdog_timing(usec),
+                (
+                    Duration::from_millis(interval_ms),
+                    Duration::from_secs(stale_secs)
+                )
+            );
+        }
+    }
 
     #[test]
     fn ac_m10_03_notify_socket_liveness_gate() {

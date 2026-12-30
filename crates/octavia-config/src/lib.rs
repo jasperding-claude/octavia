@@ -18,7 +18,7 @@ pub fn systemd_service_unit(install_dir: &Path) -> Result<String, String> {
     }
     let executable = install_dir.join("octavia-engine");
     Ok(format!(
-        "[Unit]\nDescription=Octavia Engine\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=notify\nWatchdogSec=30\nRestart=always\nRestartSec=2\nUser=octavia\nExecStart={} run --data-dir /var/lib/octavia\nNoNewPrivileges=true\nProtectSystem=strict\nReadWritePaths=/var/lib/octavia\nPrivateTmp=true\n[Install]\nWantedBy=multi-user.target\n",
+        "[Unit]\nDescription=Octavia Engine\nAfter=network-online.target\nWants=network-online.target\n[Service]\nType=notify\nWatchdogSec=20\nRestart=always\nRestartSec=2\nUser=octavia\nExecStart={} run --data-dir /var/lib/octavia\nNoNewPrivileges=true\nProtectSystem=strict\nReadWritePaths=/var/lib/octavia\nPrivateTmp=true\n[Install]\nWantedBy=multi-user.target\n",
         executable.display()
     ))
 }
