@@ -45,15 +45,23 @@ cp tools/field/field.env.example tools/field/field.env
 
 用文本编辑器打开 `tools/field/field.env`，按里面每一项的中文说明填好：网关的 SSH 地址、安装包位置、串口参数和点位、PLC 和 OPC UA 服务器的地址和点位、仿真机和 MQTT 服务器的地址等。没用到的用例对应的项可以留空；脚本只检查自己需要的项，缺了会直接告诉你缺哪个。这个文件不会进仓库。
 
-### 0.3 把脚本拷到网关
+### 0.3 准备安装包和脚本
 
-网关上不需要仓库。在你的电脑上（仓库里）运行：
+**网关本身有仓库**（比如拿一台装了仓库的 Linux 机器当网关）时，不用拷贝，直接在仓库里构建安装包：
+
+```bash
+sudo tools/field/verify.sh package
+```
+
+它按本机 glibc 选择 gnu 版（2.39 及以上）或 musl 版，用 mise 装好 Rust 等工具，构建安装包，并把路径写进 `field.env` 的 `OCTAVIA_PACKAGE`。用 sudo 运行时仍以你自己的用户身份构建，仓库里不会留下 root 拥有的文件。也可以用 `--target gnu` 或 `--target musl` 指定。代码更新后（`git pull`）重新运行一次，再 `install`。
+
+**网关上没有仓库**时，在你的电脑上（仓库里）先构建或下载安装包，再拷过去：
 
 ```bash
 tools/field/verify.sh push --package <本机上的安装包路径>
 ```
 
-脚本、配置和安装包会拷到网关的 `~/octavia-field/`（`GATEWAY_DIR`）。安装包从 GitHub Release 下载，或在开发机上用 `cargo xtask package --target <三元组>` 构建；浸泡用的 x86_64 工控机装 **musl 版**（`x86_64-unknown-linux-musl`，见[网关选型建议](gateway-selection.md)）。改了 `field.env` 之后重新运行一次 push。
+脚本、配置和安装包会拷到网关的 `~/octavia-field/`（`GATEWAY_DIR`）。安装包从 GitHub Release 下载，或用 `verify.sh package` / `cargo xtask package --target <三元组>` 构建；浸泡用的 x86_64 工控机装 **musl 版**（`x86_64-unknown-linux-musl`，见[网关选型建议](gateway-selection.md)）。改了 `field.env` 之后重新运行一次 push。
 
 ### 0.4 运行和发回结果
 
