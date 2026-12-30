@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | GitHub 托管 `ubuntu-latest` | CI 的 Linux 检查、打包冒烟、现场脚本自测；Client 的 Linux / Web / Playwright / 集成测试、Android 构建；auto-merge | PR、推送到 `main`、手动 |
 | GitHub 托管 `windows-latest` | CI 的 Windows 检查；Client 的 Windows 构建 | 同上 |
-| GitHub 托管 `macos-latest` | Client 的 macOS、iOS 构建 | 同上（改了 `client/` 时） |
+| GitHub 托管 `macos-latest` | Client 的 macOS、iOS 构建 | 推送到 `main`、手动（改了 `client/` 时）；PR 上不跑：托管 macOS runner 经常排不上，取消的作业会挡住 auto-merge |
 | 自托管 `MacBook-Pro`（`self-hosted, macOS, ARM64, octavia`） | C3 帧耗时（需要 GPU，见阶段 2 验收文档第 2 节） | 只能手动：Actions → Client → Run workflow，勾选 `perf` |
 | 自托管 `jiebing-ubuntu-01`（`self-hosted, Linux, X64, octavia`） | 长测（约 4 小时 20 分钟） | 只能手动：Actions → Long tests → Run workflow |
 
