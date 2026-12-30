@@ -41,7 +41,9 @@ as_builder() {
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
     local home
     home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-    sudo -u "$SUDO_USER" -H env PATH="$home/.local/bin:$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
+    # 调用者的 PATH 在前（自测的假命令要优先），用户自己的 mise、cargo 目录补在后面；
+    # cargo 的版本由 mise exec 决定，它会把 rust-toolchain.toml 指定的工具链放到最前面。
+    sudo -u "$SUDO_USER" -H env PATH="$PATH:$home/.local/bin:$home/.local/share/mise/shims:$home/.cargo/bin" \
       HTTPS_PROXY="${HTTPS_PROXY:-}" HTTP_PROXY="${HTTP_PROXY:-}" https_proxy="${https_proxy:-}" http_proxy="${http_proxy:-}" \
       bash -c 'cd "$0" && "$@"' "$REPO" "$@"
   else
