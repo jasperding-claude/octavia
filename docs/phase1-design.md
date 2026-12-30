@@ -215,8 +215,9 @@ flowchart LR
 
 ### 5.5 看门狗与自愈
 
-- 每个扫描任务、管线工作任务、消费者每秒更新心跳；10 秒无心跳视为停滞，重建该任务并产生 `System` 事件。
-- 引擎作为服务运行时，由 systemd `WatchdogSec` 或 Windows 服务恢复策略兜底整个进程。
+- 每个扫描任务、管线工作任务、消费者每秒更新心跳；10 秒无心跳视为停滞，重建该任务并产生 `System` 事件。重建本身不算推进，不刷新心跳；同一个任务在 10 秒内最多重建一次。
+- 引擎作为服务运行时，由 systemd `WatchdogSec` 或 Windows 服务恢复策略兜底整个进程：引擎每 `WatchdogSec/4` 检查一次，只有全部心跳都在 5 秒内（`WatchdogSec/4`，限制在 2 到 5 秒）才向 systemd 报告存活。`WatchdogSec=20`，任务停滞后最晚约 25 秒被 systemd 重启；内部重建能修好就不会走到这一步。
+- 2026-12-30 现场 M10-03 发现：原先内部重建会刷新心跳，而判定阈值（`WatchdogSec/2` = 15 秒）比重建周期（10 秒）长，停滞的引擎一直向 systemd 报告存活。自动化测试用的 2 秒看门狗把两者的先后顺序反了过来，没能发现，所以补了按现场参数的测试。
 
 ## 6. 插件宿主（octavia-plugin-host）
 
@@ -419,7 +420,7 @@ octavia service install|uninstall|start|stop     # 本机，不走 MCP
 
 - 构建目标：linux-x64、linux-arm64（glibc 与 musl 各一份）、win-x64。C# 驱动宿主单独打包，作为可选组件。
 - 交付形式：压缩包（引擎、命令行、官方插件目录、默认配置、systemd 单元文件）；Docker 多架构镜像。
-- 服务：Linux 用 systemd（`Type=notify` + `WatchdogSec=30`）；Windows 用 `windows-service` crate 注册服务并配置失败后重启。
+- 服务：Linux 用 systemd（`Type=notify` + `WatchdogSec=20`）；Windows 用 `windows-service` crate 注册服务并配置失败后重启。
 - 数据目录：Linux `/var/lib/octavia`，Windows `%ProgramData%\Octavia`，可用 `--data-dir` 覆盖。
 
 M10 实现补充（2026-12-22）：
