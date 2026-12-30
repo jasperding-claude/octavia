@@ -1,16 +1,13 @@
 name: CI
 
-# GitHub 上不再自动跑 CI（2026-12-29 定）：PR 在开之前由本地 CI（tools/local-ci.sh，
-# `mise run local-ci`）把关，auto-merge 直接合并。这个 workflow 只保留手动触发
-# （Actions -> CI -> Run workflow），在自托管 runner 上复查用，见 docs/ci-self-hosted.md。
-# Windows 没有自托管 runner、托管 runner 受账单限制，勾选 windows 才跑这条腿。
+# 仓库公开后（2026-12-30）恢复在 PR 上跑 CI：全部用 GitHub 托管 runner，不占用、也不暴露自托管机器
+# （docs/ci-self-hosted.md 第 2 节）。auto-merge 等这里和 Client 的检查都通过才合并。
+# 只改文档的 PR 只跑 changes 一个作业，其余显示为 skipped（auto-merge 把 skipped 当作通过）。
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      windows:
-        description: 同时跑 Windows（GitHub 托管 runner，账单恢复后才能用）
-        type: boolean
-        default: false
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -20,70 +17,86 @@ env:
 permissions:
   contents: read
 
+# 同一个 PR 有新推送时取消旧的一轮；推送到 main 和手动触发每轮单独成组。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # PR 只改了 docs/ 或仓库根目录的 .md 时跳过构建和测试。子目录里的 .md 可能被代码引用
+  # （例如模拟器驱动 include_str! 的 README.md），照常跑。推送到 main 和手动触发总是全量跑。
+  changes:
+    name: Detect docs-only changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Compare the PR with its base
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "Changed files:"; echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|[^/]+\.md$)' <<<"$files"; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Windows has no self-hosted runner and GitHub-hosted runners are blocked
-        # by billing, so the Windows leg runs only when the windows input is ticked.
-        leg: ${{ fromJSON(inputs.windows && '["linux","windows"]' || '["linux"]') }}
-    runs-on: ${{ matrix.leg == 'linux' && fromJSON('["self-hosted","Linux","X64","octavia"]') || 'windows-latest' }}
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
-      - name: Self-hosted setup (PATH, disk guard, prerequisites)
-        if: runner.environment == 'self-hosted'
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
-          echo "/usr/sbin" >> "$GITHUB_PATH"
-          df -h "$GITHUB_WORKSPACE"
-          avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
-          if [ "$avail" -lt 15 ]; then
-            echo "Only ${avail} GB free, removing build outputs"
-            rm -rf target processors/target
-            df -h "$GITHUB_WORKSPACE"
-          fi
-          missing=()
-          # System packages only (docs/ci-self-hosted.md 3.1); CMake comes from mise.toml.
-          for c in cc clang pkg-config mosquitto socat; do
-            command -v "$c" >/dev/null || missing+=("$c")
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Missing prerequisites on this runner: ${missing[*]} (see docs/ci-self-hosted.md 3.1)"
-            exit 1
-          fi
-
-      - name: Repair an interrupted .NET install
+      - name: Linux setup (system packages, disk)
         if: runner.os == 'Linux'
-        # A cancelled run can stop dotnet-install half way: the SDK folder is
-        # there but the dotnet host is not, and mise then reports "already
-        # installed" and fails on every later run. Only mise's own .NET folders
-        # in the runner user's home are removed; mise reinstalls them next.
         run: |
-          root="$HOME/.local/share/mise/dotnet-root"
-          if [ -d "$root" ] && [ ! -x "$root/dotnet" ]; then
-            echo "::warning::Removing incomplete mise .NET install at $root"
-            rm -rf "$root" "$HOME/.local/share/mise/installs/dotnet"
-          fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q socat mosquitto clang pkg-config
+          # A full workspace build needs about 30 GB. Free the root disk and put the
+          # build outputs on the runner's larger /mnt disk; the symlinks keep every
+          # path that uses target/ (xtask, test fixtures) unchanged.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p /mnt/target /mnt/processors-target
+          sudo chown "$USER" /mnt/target /mnt/processors-target
+          ln -s /mnt/target target
+          ln -s /mnt/processors-target processors/target
+          df -h / /mnt
+
       - name: .NET, CMake and Rust from mise.toml
         if: runner.os == 'Linux'
-        # Rust comes from mise too: mise reads rust-toolchain.toml (version, components,
-        # targets) and installs rustup in the runner user's home when it is missing.
+        # mise reads rust-toolchain.toml (version, components, targets) for Rust.
         uses: jdx/mise-action@v2
         with:
           install_args: dotnet cmake rust
-      - run: rustup show active-toolchain
       - name: Export DOTNET_ROOT
         if: runner.os == 'Linux'
         run: echo "DOTNET_ROOT=$(mise where dotnet)" >> "$GITHUB_ENV"
-      - name: .NET (Windows, hosted)
+      - name: .NET (Windows)
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      # Windows: rustup is preinstalled and follows rust-toolchain.toml.
+      - run: rustup show active-toolchain
 
       - run: dotnet build dotnet/dotnet.slnx -warnaserror
       - run: dotnet test dotnet/dotnet.slnx --no-build
@@ -110,7 +123,7 @@ jobs:
           OCTAVIA_DOTNET_HOST_DIR: ${{ runner.temp }}/dotnet-host
         shell: bash
         run: |
-          # Some tests (M9 Mosquitto) need USER; runner services may start without it.
+          # Some tests (M9 Mosquitto) need USER.
           export USER="${USER:-$(id -un 2>/dev/null || echo runner)}"
           cargo test --workspace
       - if: runner.os == 'Linux'
@@ -121,35 +134,40 @@ jobs:
         run: cargo test --workspace --manifest-path processors/Cargo.toml
       - name: Report disk usage
         if: always() && runner.os == 'Linux'
-        run: df -h "$GITHUB_WORKSPACE"
+        run: df -h / /mnt
 
   package:
     name: Linux x64 package smoke
-    runs-on: [self-hosted, Linux, X64, octavia]
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Self-hosted setup (PATH, disk guard, prerequisites)
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          df -h "$GITHUB_WORKSPACE"
-          avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
-          if [ "$avail" -lt 15 ]; then rm -rf target; df -h "$GITHUB_WORKSPACE"; fi
-          command -v cc >/dev/null || { echo "::error::Missing prerequisites on this runner: cc (see docs/ci-self-hosted.md 3.1)"; exit 1; }
       - name: Rust from mise.toml
-        # Rust comes from mise too: mise reads rust-toolchain.toml (version, components,
-        # targets) and installs rustup in the runner user's home when it is missing.
         uses: jdx/mise-action@v2
         with:
           install_args: rust
       - run: rustup show active-toolchain
-      - run: rustup target add x86_64-unknown-linux-gnu wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask package --target x86_64-unknown-linux-gnu
       - run: cargo xtask smoke "$(find target/package -maxdepth 1 -type f -name '*-x86_64-unknown-linux-gnu.*' | head -n 1)"
       - name: Soak tooling (report script unit tests)
         run: python3 -W error -m unittest discover -s tools/soak
-      - name: Report disk usage
-        if: always()
-        run: df -h "$GITHUB_WORKSPACE"
+
+  field-scripts:
+    name: Field test scripts
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: shellcheck
+      - run: shellcheck -x -S warning tools/field/*.sh
+      - run: python3 -W error -m unittest discover -s tools/field -p 'test_*.py'
+      # The scripts under test run as root on a gateway; run the self-test as root too so
+      # they do not re-exec through sudo and lose the sandbox environment.
+      - run: sudo -E env "PATH=$PATH" bash tools/field/selftest.sh

@@ -27,7 +27,7 @@ cargo test --workspace
 
 改了 `processors/` 时，还要跑该工作区的 fmt、clippy（`--target wasm32-wasip2`）、test 和 `cargo build --release --target wasm32-wasip2`。
 
-交回前最后跑一遍 `tools/local-ci.sh`（`mise run local-ci`），它按改动范围依次执行与 CI 相同的全部检查，最后打印汇总；把汇总贴进报告。GitHub 上不再自动跑 CI，这一步就是 PR 的把关。
+交回前最后跑一遍 `tools/local-ci.sh`（`mise run local-ci`），它按改动范围依次执行与 CI 相同的检查，最后打印汇总；把汇总贴进报告。PR 上还会在 GitHub 托管 runner 上跑完整 CI（含 Windows）。
 
 代码仍要能在 Windows 上构建，平台相关的代码（文件权限、信号、命名管道）用 `cfg` 区分。
 
