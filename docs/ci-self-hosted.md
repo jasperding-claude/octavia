@@ -3,7 +3,7 @@
 **2026-12-30 起，仓库公开，PR 上的 CI 全部回到 GitHub 托管 runner。** 公开仓库的托管 runner 免费，不再受账单限制。
 
 - 每个 PR 和每次推送到 `main`：CI（Linux、Windows 构建与全部测试、Linux x64 打包冒烟、现场脚本自测）；改了 `client/` 时再跑 Client（Linux、Web、Playwright、真实引擎集成测试，Android、macOS、iOS、Windows 构建）。只改 `docs/` 和根目录 `.md` 的 PR 只跑一个检测作业，其余显示为 skipped。
-- auto-merge 在托管 runner 上运行，等 PR 的检查全部通过、没有冲突再按创建顺序合并（只改文档的 PR 也照常合并）。
+- auto-merge 在托管 runner 上运行，把所有打开的 PR 按编号排队：带 `auto-merge` 标签、检查全部通过、没有冲突的依次合并；排在前面的 PR 没打标签、没通过或有冲突时，后面的都不合并，关闭它才放行（2026-12-31 定）。合并后删除 PR 所在的分支。只改文档的 PR 也照常合并。
 - 本地 CI（`mise run local-ci`，`tools/local-ci.sh`）保留，推送前跑一遍反馈更快，但合并以 PR 上的 CI 为准。
 - 自托管 runner 只做托管 runner 做不了的事，而且**只能手动触发**（见第 2 节「公开仓库的安全规则」）。
 
@@ -32,6 +32,7 @@
   - 在仓库设置里打开：Settings → Actions → General → Fork pull request workflows → Require approval for all external contributors。陌生人的 PR 要你批准后才跑 CI。
 - **托管 runner 用 `sudo apt-get install` 装系统包，自托管机器不用。** 自托管机器上的系统依赖按第 3 节预先装好；workflow 只检查是否齐全。只在托管 runner 上删除预装软件腾空间。
 - **工具链版本跟仓库走。** Rust 由 mise 按 `rust-toolchain.toml` 安装（`mise.toml` 里设了 `idiomatic_version_file_enable_tools = ["rust"]`，没有 rustup 时 mise 先装好；Windows 托管 runner 用预装的 rustup，同样读 `rust-toolchain.toml`）；.NET（Windows 用 `actions/setup-dotnet`）、Python、Node、Flutter、CMake、Ninja、Java、shellcheck 由 mise 按 `mise.toml` 安装（`jdx/mise-action`）。`gh`、`jq`、`actionlint` 也在 `mise.toml` 里供本地使用；托管 runner 自带 `gh` 和 `jq`，auto-merge 直接用。Android 构建用的 Android SDK 由 mise 安装，版本写在 workflow 里，不进 `mise.toml` 的原因见 3.3。
+- **格式与静态检查（2026-12-31 起，作业 `lint`）。** 每个 PR 检查 `cargo fmt`（两个工作区）、全部 shell 脚本的 shellcheck（`poc/` 冻结，不查）、actionlint；Dart 的 `dart format` 在 Client 的 linux 作业里检查。后续按 lint 规范逐步加入：禁止注释、Rust 与 Dart 的 lint 规则、依赖漏洞与许可证检查、100% 覆盖率。
 - **同一个 PR 只跑最新提交。** CI 和 Client 按 PR 分组，有新推送时自动取消旧的一轮；推送到 `main` 和手动触发每轮独立。
 - **本地 CI 只跑受影响的检查。** `tools/local-ci.sh` 不带参数时与 `origin/main` 比较（含未提交的改动），按下表选择，规则写在脚本开头的注释里（2026-12-29 定）：
   - `docs/` 下的文件和仓库根目录的 `.md`：不跑。子目录里的 `.md` 算所在 crate 的改动（可能被代码引用，例如模拟器驱动的 `README.md`）。
