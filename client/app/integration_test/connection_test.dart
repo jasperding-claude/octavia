@@ -68,8 +68,6 @@ void main() {
       addTearDown(() => credentials.delete(Server('', address).key));
     }
 
-    // Integration tests use the platform keyboard by default. Register the
-    // test keyboard so enterText sends the active client ID even without asserts.
     tester.testTextInput.register();
     addTearDown(tester.testTextInput.unregister);
 
@@ -168,7 +166,6 @@ void main() {
     await until(() => find.text(strings.online).evaluate().length == 5);
     debugPrint('c2_04 restored in ${watch.elapsedMilliseconds} ms');
     expect(watch.elapsedMilliseconds, lessThan(10000));
-    // The endpoint is now presenting a new, untrusted certificate.
     await first.stop();
     await first.start(fresh: true);
     await until(

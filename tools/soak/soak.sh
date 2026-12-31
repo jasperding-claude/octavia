@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Data collection for the phase 1 gate soak test (docs/phase1-field-runbook.md).
-#
-#   soak.sh monitor <out-dir> [interval-s]   record `octavia status`, disk and
-#                                            systemd state every interval (default 10 s)
-#   soak.sh mark <out-dir> <label> <start|end|point>
-#                                            record a disturbance time stamp
-#   soak.sh collect <out-dir> <from> <to> <point>...
-#                                            export history (one file per point and hour)
-#                                            and events for the report
-#
-# Run as root (or as a user that can read <data-dir>/admin.token).
-# Environment: OCTAVIA (CLI path, default `octavia`), OCTAVIA_DATA
-# (default /var/lib/octavia), OCTAVIA_UNIT (systemd unit, default octavia).
 set -u
 OCTAVIA=${OCTAVIA:-octavia}
 DATA=${OCTAVIA_DATA:-/var/lib/octavia}
@@ -19,7 +6,24 @@ UNIT=${OCTAVIA_UNIT:-octavia}
 
 cli() { "$OCTAVIA" --data-dir "$DATA" --json "$@"; }
 
-usage() { sed -n '2,15p' "$0" >&2; exit 2; }
+usage() {
+  cat <<'EOF' >&2
+Data collection for the phase 1 gate soak test (docs/phase1-field-runbook.md).
+
+  soak.sh monitor <out-dir> [interval-s]   record `octavia status`, disk and
+                                           systemd state every interval (default 10 s)
+  soak.sh mark <out-dir> <label> <start|end|point>
+                                           record a disturbance time stamp
+  soak.sh collect <out-dir> <from> <to> <point>...
+                                           export history (one file per point and hour)
+                                           and events for the report
+
+Run as root (or as a user that can read <data-dir>/admin.token).
+Environment: OCTAVIA (CLI path, default `octavia`), OCTAVIA_DATA
+(default /var/lib/octavia), OCTAVIA_UNIT (systemd unit, default octavia).
+EOF
+  exit 2
+}
 
 monitor() {
   local out=${1:?out dir} interval=${2:-10}
@@ -28,7 +32,6 @@ monitor() {
   while true; do
     local t st du free pid restarts
     t=$(date +%s)
-    # Status JSON never contains raw newlines inside strings, so joining lines is safe.
     st=$(cli status 2>>"$out/monitor-errors.log" | tr -d '\n') || st=""
     [ -n "$st" ] || st=null
     du=$(du -sb "$DATA" 2>/dev/null | cut -f1)

@@ -39,7 +39,6 @@ fn data_dirs<'de, D: serde::Deserializer<'de>>(
     let dirs = BTreeMap::<String, String>::deserialize(de)?;
     dirs.into_iter()
         .map(|(param, path)| {
-            // Check both separator styles even when inspecting a package on Unix.
             if path.starts_with(['/', '\\'])
                 || path.as_bytes().get(1) == Some(&b':')
                 || path.split(['/', '\\']).any(|part| part == "..")
@@ -94,8 +93,6 @@ struct Signed {
 fn invalid(reason: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
 }
-/// Both key files contain two whitespace-separated fields: ID and base64
-/// raw 32-byte Ed25519 key (private seed for signing, public for trust).
 pub fn read_key(path: &Path) -> Result<(String, [u8; 32])> {
     if !path.symlink_metadata()?.is_file() {
         return Err(invalid("expected regular key file"));
@@ -115,7 +112,6 @@ pub fn read_key(path: &Path) -> Result<(String, [u8; 32])> {
     ))
 }
 
-// TODO(official-key): add the release signing keys before distribution.
 const OFFICIAL_KEYS: &[(&str, [u8; 32])] = &[];
 
 fn payload(dir: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
@@ -146,7 +142,6 @@ fn payload(dir: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
         }
         files.insert(name, format!("{:x}", hash.finalize()));
     }
-    // BTreeMap and explicit field order keep canonical bytes independent of serde_json features.
     #[derive(Serialize)]
     struct Payload {
         files: BTreeMap<String, String>,
@@ -201,8 +196,6 @@ impl PluginCatalog {
     pub fn scan_with_dev_mode(dir: impl AsRef<Path>, dev_mode: bool) -> Self {
         Self::scan_with_trust_dirs(dir, dev_mode, &[])
     }
-    /// Scan a plugin directory and additionally load trust anchors from the supplied
-    /// installation directories. This keeps packaged trust separate from data-dir trust.
     pub fn scan_with_trust_dirs(
         dir: impl AsRef<Path>,
         dev_mode: bool,

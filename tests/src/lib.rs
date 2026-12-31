@@ -1,4 +1,3 @@
-//! Shared binary discovery for cross-process integration tests.
 use serde_json::Value;
 use std::{path::PathBuf, sync::OnceLock};
 
@@ -29,7 +28,6 @@ fn build_bin_dir(args: &[&str]) -> PathBuf {
         .into()
 }
 
-/// Build the same optimized binaries as xtask package for RSS measurements.
 #[allow(clippy::unwrap_used)]
 pub async fn release_bin_dir() -> PathBuf {
     tokio::task::spawn_blocking(|| build_bin_dir(&["--release", "--target", "host-tuple"]))
@@ -42,7 +40,6 @@ pub async fn bin(name: &str) -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     let root = tokio::task::spawn_blocking(|| {
         ROOT.get_or_init(|| {
-            // Examples activate dev-dependencies like the workspace test build.
             let mut args = vec![
                 "--bins",
                 "--examples",

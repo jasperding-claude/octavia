@@ -16,7 +16,6 @@ pub struct EventSubscription {
     bus: std::sync::Weak<Inner>,
 }
 impl EventSubscription {
-    /// Loss is reported on the bus. Resume at the oldest retained event.
     pub async fn recv(&mut self) -> Result<Event, broadcast::error::RecvError> {
         let mut lost = 0;
         loop {

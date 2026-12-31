@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# 现场测试的统一入口（现场手册）。
-#   verify.sh list                       列出全部用例、在哪台机器上运行
-#   verify.sh <用例> [参数...]           运行一个用例，结束后自动清理临时数据，只留要发给 Claude 的文件
-#   verify.sh clean [选项]               清理这台机器上现场测试留下的东西（日志和报告默认保留）
-#       --logs         连日志、报告、数据包一起删（已经发给 Claude 之后用）
-#       --force        也停掉进行中的浸泡或等待重启后继续的测试，删除它们的状态和浸泡原始数据
-#       --engine-data  卸载 Octavia 并删除引擎数据（浸泡结束、报告出来之后用，会再问一次）
-#       --all          以上全部，并删除拷到网关上的脚本目录（只在 push.sh 拷过去的副本里生效）
-# 用例：package push install m10-02 m10-03 m7-08 m8-04 m8-10 soak-sim m10-05 soak-report
-# 这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
+usage() {
+  cat <<'EOF'
+现场测试的统一入口（现场手册）。
+  verify.sh list                       列出全部用例、在哪台机器上运行
+  verify.sh <用例> [参数...]           运行一个用例，结束后自动清理临时数据，只留要发给 Claude 的文件
+  verify.sh clean [选项]               清理这台机器上现场测试留下的东西（日志和报告默认保留）
+      --logs         连日志、报告、数据包一起删（已经发给 Claude 之后用）
+      --force        也停掉进行中的浸泡或等待重启后继续的测试，删除它们的状态和浸泡原始数据
+      --engine-data  卸载 Octavia 并删除引擎数据（浸泡结束、报告出来之后用，会再问一次）
+      --all          以上全部，并删除拷到网关上的脚本目录（只在 push.sh 拷过去的副本里生效）
+用例：package push install m10-02 m10-03 m7-08 m8-04 m8-10 soak-sim m10-05 soak-report
+这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
+EOF
+}
+
 FIELD_DIR=$(cd "$(dirname "$0")" && pwd)
-# 引擎数据目录和浸泡目录以 field.env 为准（没有就用默认值）
 FIELD_ENV="${FIELD_ENV:-$FIELD_DIR/field.env}"
 env_value() { [ -f "$FIELD_ENV" ] && sed -n "s/^$1=//p" "$FIELD_ENV" | tail -1; }
 OCTAVIA_DATA="${OCTAVIA_DATA:-$(env_value OCTAVIA_DATA)}"
 OCTAVIA_DATA="${OCTAVIA_DATA:-/var/lib/octavia}"
-# 脚本会写到的系统位置。自测（selftest.sh）把它们指到临时目录，正式运行不用设
 SYSTEMD_DIR="${FIELD_SYSTEMD_DIR:-/etc/systemd/system}"
 FIELD_STATE_ROOT="${FIELD_STATE_ROOT:-/var/lib/octavia-field}"
 BIN_DIR="${FIELD_BIN_DIR:-/usr/local/bin}"
@@ -49,7 +52,6 @@ run_case() {
   script="$FIELD_DIR/$c.sh"
   bash "$script" "$@"
   rc=$?
-  # 用例结束后的例行清理：只删不再使用的临时数据，不碰进行中的测试、日志和报告
   clean --quiet
   return "$rc"
 }
@@ -58,7 +60,6 @@ as_root() {
   if [ "$(id -u)" -eq 0 ]; then "$@"; elif command -v sudo >/dev/null; then sudo "$@"; else return 1; fi
 }
 
-# 当前有没有正在运行的现场测试脚本（自己除外）
 busy() {
   pgrep -f "(tools/field|$FIELD_DIR)/(install|m10-02|m10-03|m7-08|m8-04|m8-10|m10-05|push|soak-report)\.sh" 2>/dev/null |
     grep -v "^$$\$" >/dev/null
@@ -78,7 +79,6 @@ clean() {
   done
   done_() { [ "$quiet" = 1 ] || say "  已清理：$*"; removed=$((removed + 1)); }
 
-  # 1. 中途被打断留下的临时目录、Python 缓存
   if ! busy; then
     for d in "${TMPDIR:-/tmp}"/octavia-field-*; do
       [ -e "$d" ] || continue
@@ -88,9 +88,7 @@ clean() {
   fi
   if [ -d "$FIELD_DIR/__pycache__" ]; then rm -rf "$FIELD_DIR/__pycache__"; done_ "Python 缓存"; fi
 
-  # 2. 网关上（有 systemd 和 octavia 服务的 Linux）
   if [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null; then
-    # M10-03 的看门狗覆盖：没有脚本在跑时还在，说明上次被打断了
     if [ -e "$SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf" ] && ! busy; then
       as_root rm -f "$SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf"
       as_root rmdir "$SYSTEMD_DIR/octavia.service.d" 2>/dev/null
@@ -105,7 +103,6 @@ clean() {
       soak_active=0
       done_ "进行中的浸泡（已停止）"
     fi
-    # 防火墙规则只在浸泡进行中才需要
     if [ "$soak_active" = 0 ]; then
       if command -v nft >/dev/null && as_root nft list table inet octavia_field >/dev/null 2>&1; then
         as_root nft delete table inet octavia_field
@@ -121,7 +118,6 @@ clean() {
         done_ "浸泡记录进程"
       fi
     fi
-    # 等待重启后继续的测试（M10-02 第二阶段）、浸泡的状态：默认保留，--force 删除
     if [ "$force" = 1 ]; then
       for u in "$SYSTEMD_DIR"/octavia-field-*.service "$SYSTEMD_DIR/octavia-soak-driver.service"; do
         [ -e "$u" ] || continue
@@ -136,7 +132,6 @@ clean() {
       soakdir=${soakdir:-/root/soak}
       if as_root test -d "$soakdir"; then as_root rm -rf "$soakdir"; done_ "浸泡原始记录 $soakdir"; fi
     fi
-    # 测试令牌：名字以 octavia-field- 开头、还没撤销的
     if command -v octavia >/dev/null && command -v python3 >/dev/null; then
       for t in $(as_root octavia --data-dir "$OCTAVIA_DATA" --json token list 2>/dev/null | python3 -c '
 import json, sys
@@ -148,7 +143,6 @@ print(" ".join(r["name"] for r in rows if r["name"].startswith("octavia-field-")
         if ! busy; then as_root octavia --data-dir "$OCTAVIA_DATA" token revoke "$t" >/dev/null && done_ "测试令牌 $t"; fi
       done
     fi
-    # 仿真机：浸泡用的 Mosquitto 配置在记录进程停了之后就不需要了
     if [ -e "$MOSQUITTO_CONF_DIR/octavia-soak.conf" ] && ! systemctl is-active --quiet octavia-soak-mqttsub 2>/dev/null; then
       as_root rm -f "$MOSQUITTO_CONF_DIR/octavia-soak.conf"
       as_root systemctl restart mosquitto 2>/dev/null
@@ -165,13 +159,11 @@ print(" ".join(r["name"] for r in rows if r["name"].startswith("octavia-field-")
     fi
   fi
 
-  # 3. 你的电脑上：M7-08 被打断时留下的 SSH 隧道
   if ! busy && pgrep -f "ssh -N .*-L [0-9]*:127.0.0.1:7420" >/dev/null 2>&1; then
     pkill -f "ssh -N .*-L [0-9]*:127.0.0.1:7420"
     done_ "M7-08 遗留的 SSH 隧道"
   fi
 
-  # 4. 日志和报告：只在 --logs 时删除
   if [ "$logs" = 1 ] && [ -d "$FIELD_DIR/logs" ]; then
     as_root rm -rf "$FIELD_DIR/logs" 2>/dev/null || rm -rf "$FIELD_DIR/logs"
     done_ "日志、报告和数据包（$FIELD_DIR/logs）"
@@ -183,7 +175,6 @@ print(" ".join(r["name"] for r in rows if r["name"].startswith("octavia-field-")
       ls -1 "$FIELD_DIR/logs" | sed "s|^|  $FIELD_DIR/logs/|"
     fi
   fi
-  # 5. 网关上 push.sh 拷过来的脚本目录（不是 git 仓库时才删）
   if [ "$all" = 1 ] && [ ! -d "$FIELD_DIR/.git" ] && [ ! -f "$FIELD_DIR/../../Cargo.toml" ]; then
     say "删除脚本目录 $FIELD_DIR"
     cd / && as_root rm -rf "$FIELD_DIR" 2>/dev/null
@@ -192,7 +183,7 @@ print(" ".join(r["name"] for r in rows if r["name"].startswith("octavia-field-")
 }
 
 case "${1:-}" in
-  "" | -h | --help) sed -n '2,11p' "$0"; exit 0 ;;
+  "" | -h | --help) usage; exit 0 ;;
   list) list ;;
   clean) shift; clean "$@" ;;
   *) run_case "$@" ;;

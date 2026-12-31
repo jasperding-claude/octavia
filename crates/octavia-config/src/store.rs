@@ -51,7 +51,6 @@ pub struct ConfigStore {
     fault: Option<(String, bool)>,
 }
 impl ConfigStore {
-    /// Pass the config directory itself.
     pub fn open(dir: &Path) -> Result<Self> {
         fs::create_dir_all(dir)?;
         Ok(Self {
@@ -114,7 +113,6 @@ impl ConfigStore {
         let _guard = self.lock(false)?;
         self.chain()
     }
-    // Follow only published versions, stopping at the retention boundary.
     fn chain(&self) -> Result<Vec<VersionMeta>> {
         let mut next = self.head()?;
         let mut history = vec![];
@@ -157,7 +155,6 @@ impl ConfigStore {
         }
         Ok(())
     }
-    /// Commit an already validated document. The store owns the version field.
     pub fn commit(
         &mut self,
         doc: ConfigDocument,

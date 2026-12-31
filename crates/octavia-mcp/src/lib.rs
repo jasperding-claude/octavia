@@ -1,6 +1,3 @@
-//! Streamable HTTP API. Live URIs accept ?minIntervalMs=250. Changes are
-//! carried in notifications/resources/updated params._meta.points.
-//! Simulator faults use the simulator's reserved _fault string Write RPC.
 pub mod auth;
 mod server;
 mod tools;
@@ -134,7 +131,6 @@ impl Engine {
             node.core.stall_scans_for_test();
         }
     }
-    // Only undo the version under observation. A later operator change wins.
     fn monitor_apply(&self, previous: u64, version: u64) {
         let weak = Arc::downgrade(&self.node);
         tokio::spawn(async move {
@@ -199,8 +195,6 @@ impl Engine {
         }
         if !spec.read {
             let summary = audit_args(&name, args)?;
-            // Validation and driver errors can echo user input. Keep raw errors
-            // in the caller's response only.
             let message = if result.is_ok() {
                 "completed"
             } else if user.role < spec.role {

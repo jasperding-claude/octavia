@@ -267,8 +267,6 @@ async fn recovery(seconds: u64) {
     let mut reader = subscribe(addr).await;
     let core = start(tmp.path(), doc(addr)).await;
     reader.get("d/p").await;
-    // Allow the last warm-up PUBACK to reach the publisher before
-    // cutting the connection. A lost ACK legitimately causes replay.
     timeout(Duration::from_secs(5), async {
         while core.stats().sinks["out"].health["queueEntries"] != 0
             || core.stats().sinks["out"].health["connected"] != true
@@ -296,7 +294,6 @@ async fn recovery(seconds: u64) {
     let mut skipped = 0;
     while received.len() < expected.len() {
         let ts = reader.get("d/p").await.1["ts"].as_i64().unwrap();
-        // QoS 1 may replay one unacknowledged publish from just before the cut.
         if received.is_empty() && ts < expected[0] {
             skipped += 1;
             assert!(skipped <= 1, "multiple pre-outage samples replayed");
@@ -407,8 +404,6 @@ async fn tls(mosquitto: bool) {
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
-            // Drain stderr continuously (a full pipe would block mosquitto) and keep the
-            // tail for the failure message.
             let stderr_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
             if let Some(mut stderr) = process.stderr.take() {
                 let tail = stderr_tail.clone();
@@ -449,7 +444,6 @@ async fn tls(mosquitto: bool) {
                 listening_addr = Some(addr);
                 break;
             }
-            // Keep mosquitto's own explanation for the failure message.
             let _ = process.kill().await;
             sleep(Duration::from_millis(100)).await;
             last_error = stderr_tail.lock().unwrap().clone();

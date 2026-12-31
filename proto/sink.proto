@@ -11,12 +11,12 @@ service Sink {
 }
 
 message SinkSample {
-  string device_id = 1; // Originating device identity
-  string point_id = 2; // Permanent point identity
-  octavia.common.v1.Sample sample = 3; // Measurement
+  string device_id = 1;
+  string point_id = 2;
+  octavia.common.v1.Sample sample = 3;
 }
 
 message Batch {
-  repeated SinkSample samples = 1; // Measurements to publish
-  repeated octavia.common.v1.Event events = 2; // Events to publish
+  repeated SinkSample samples = 1;
+  repeated octavia.common.v1.Event events = 2;
 }

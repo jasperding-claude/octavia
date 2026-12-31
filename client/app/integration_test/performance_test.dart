@@ -35,7 +35,6 @@ LiveFeed _device(int count) {
   return feed;
 }
 
-// flutter drive --profile -d linux --driver=test_driver/integration_test.dart --target=integration_test/performance_test.dart
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('c3_02 refresh c3_03 scroll c3_04 pan and zoom', (tester) async {
@@ -52,7 +51,6 @@ void main() {
     Future<void> measure(String name, Future<void> Function() drive) async {
       final frames = <FrameTiming>[];
       void collect(List<FrameTiming> batch) => frames.addAll(batch);
-      // Profile mode batches engine timings roughly once per second.
       await Future<void>.delayed(const Duration(milliseconds: 1100));
       binding.addTimingsCallback(collect);
       try {

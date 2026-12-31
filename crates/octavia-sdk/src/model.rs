@@ -43,11 +43,9 @@ impl Quality {
     pub const fn good() -> Self {
         Self(0)
     }
-    /// Only the low 14 bits of the subcode are used.
     pub const fn uncertain(code: u16) -> Self {
         Self(0x4000 | (code & 0x3fff))
     }
-    /// Only the low 14 bits of the subcode are used.
     pub const fn bad(code: u16) -> Self {
         Self(0x8000 | (code & 0x3fff))
     }
@@ -85,7 +83,6 @@ impl TryFrom<pb::Quality> for Quality {
 pub type PointHandle = u32;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
-    /// Internal alarm bits LL, L, H, HH (low to high). Not serialized to protobuf.
     pub flags: u32,
     pub point: PointHandle,
     pub source_ts: i64,

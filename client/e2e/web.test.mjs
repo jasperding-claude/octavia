@@ -109,7 +109,6 @@ test('c0_03 web console loads', async (t) => {
   page.on('pageerror', error => t.diagnostic(error.message));
   const response = await page.goto(origin);
   if (!response.ok()) throw new Error('Build the web console before running this test');
-  // MaterialApp sets this from the English ARB after Flutter starts.
   await page.waitForFunction(() => document.title === 'Octavia web console');
   await page.locator('flt-semantics-placeholder').evaluate(el => el.click());
   page.setDefaultTimeout(5000);
@@ -117,12 +116,10 @@ test('c0_03 web console loads', async (t) => {
   const add = button('Add server');
   const save = button('Save');
   async function type(name, value) {
-    // Flutter replaces the semantics node with an input on focus.
     await page.getByRole('textbox', { name }).click();
     const input = page.locator('input:focus, textarea:focus').and(
       page.getByLabel(name, { exact: true }));
     await input.waitFor();
-    // Let the initial editing state arrive before entering the text.
     await page.evaluate(() => new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.keyboard.press('Control+a');
@@ -136,7 +133,6 @@ test('c0_03 web console loads', async (t) => {
     await page.getByText(/Use https/).waitFor();
     await button('Cancel').click();
   });
-  // Use the local 401 stub for one card and block the four remote addresses.
   await t.test('c2_03 commercial edition message at five servers', async () => {
     for (let i = 0; i < 5; i++) {
       await add.click();

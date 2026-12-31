@@ -1,5 +1,3 @@
-//! On Windows, restrict the data directory ACL to the engine account before
-//! startup. Token and private key files inherit the parent directory ACL.
 use anyhow::{ensure, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
@@ -126,9 +124,6 @@ async fn run_engine(
     }
     let engine =
         Engine::start_with_install_root(data_dir, paths, dev_mode, Some(install_root)).await?;
-    // systemd watchdog integration is intentionally dependency-free. The
-    // notification socket is absent outside systemd, in which case this is a
-    // cheap no-op.
     sd_notify("READY=1");
     let watchdog = std::env::var("WATCHDOG_USEC")
         .ok()
@@ -183,7 +178,6 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Return temporary config allocations even when the worker goes idle (M10-06).
     mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
     let args = Args::parse();
     #[cfg(windows)]
@@ -305,7 +299,6 @@ mod tests {
             (200_000, 100, 2000),
             (2_000_000, 500, 2000),
             (12_000_000, 3000, 3000),
-            // The packaged unit uses WatchdogSec=15.
             (15_000_000, 3750, 3750),
             (20_000_000, 5000, 5000),
             (30_000_000, 7500, 5000),

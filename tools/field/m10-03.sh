@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# M10-03 systemd 看门狗（现场手册第 4 节）。在网关上运行，先用 install.sh 装好。
-#   m10-03.sh [--env 文件] [--stall-after 60] [--cycles 2]
-# 写一个临时的 systemd 覆盖，让引擎启动 60 秒后停止采集（开发模式开关 --test-stall-after），
-# 记录每次「停住 → 被 systemd 重启」用了多少秒，看到 2 次后删掉覆盖、恢复正常，再观察 2 分钟。
-# 覆盖在脚本结束时一定会删掉（包括失败和 Ctrl-C）。
-usage() { sed -n '2,6p' "$0"; }
+usage() {
+  cat <<'EOF'
+M10-03 systemd 看门狗（现场手册第 4 节）。在网关上运行，先用 install.sh 装好。
+  m10-03.sh [--env 文件] [--stall-after 60] [--cycles 2]
+写一个临时的 systemd 覆盖，让引擎启动 60 秒后停止采集（开发模式开关 --test-stall-after），
+记录每次「停住 → 被 systemd 重启」用了多少秒，看到 2 次后删掉覆盖、恢复正常，再观察 2 分钟。
+覆盖在脚本结束时一定会删掉（包括失败和 Ctrl-C）。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_parse_args "$@"
@@ -25,7 +28,9 @@ DIR="${OCTAVIA_INSTALL_DIR:-/opt/octavia}"
 DATA="${OCTAVIA_DATA:-/var/lib/octavia}"
 DROPIN_DIR=$SYSTEMD_DIR/octavia.service.d
 DROPIN="$DROPIN_DIR/zz-field-stall.conf"
-LIMIT=32 # 验收上限 30 秒，加 2 秒误差
+RESTART_LIMIT_SECONDS=30
+TIMING_TOLERANCE_SECONDS=2
+LIMIT=$((RESTART_LIMIT_SECONDS + TIMING_TOLERANCE_SECONDS))
 
 svc_active || die "服务没有在运行，先运行 install.sh"
 
@@ -47,12 +52,9 @@ EOF
 step "write override" cat "$DROPIN"
 step "daemon-reload" systemctl daemon-reload
 step "restart with stall override" systemctl restart octavia
-# 重启之后再检查单元设置：systemctl show 显示的是已加载的设置
 check "单元配置了 WatchdogSec=15" test "$(unit_prop WatchdogUSec)" = 15s
 check "单元配置了 TimeoutAbortSec=5（看门狗终止后最多等 5 秒生成崩溃转储）" test "$(unit_prop TimeoutAbortUSec)" = 5s
 
-# 每个周期：记下启动时刻（ExecMainStartTimestamp），停住时刻 = 启动 + STALL 秒，
-# 等 MainPID 变化（被看门狗杀掉并重启），重启时刻 - 停住时刻就是看门狗反应时间。
 start_ts() { date -d "$(unit_prop ExecMainStartTimestamp)" +%s 2>/dev/null; }
 restarts0=$(unit_prop NRestarts)
 since=$(date '+%Y-%m-%d %H:%M:%S')
@@ -73,7 +75,6 @@ while [ "$n" -lt "$CYCLES" ]; do
   fi
   restarted=$(start_ts)
   took=$((restarted - started - STALL))
-  # 拆成两段：停住 → systemd 判定超时（引擎停止心跳 + WatchdogSec），超时 → 重新拉起（终止进程、崩溃转储、RestartSec）
   timeout_at=$(journalctl -u octavia --since "@$((started + STALL))" -o short-unix --no-pager 2>/dev/null |
     grep -m1 -i 'watchdog timeout' | cut -d. -f1)
   if [ -n "$timeout_at" ] && [ "$timeout_at" -ge "$((started + STALL))" ] 2>/dev/null; then
@@ -92,7 +93,6 @@ check "NRestarts 随之增加" test "$(unit_prop NRestarts)" -ge $((restarts0 + 
 step "journal: watchdog lines" bash -c "journalctl -u octavia --since '$since' --no-pager | grep -i 'watchdog' | tail -n 20"
 check "日志里有 Watchdog timeout" bash -c "journalctl -u octavia --since '$since' --no-pager | grep -qi 'watchdog timeout'"
 
-# 删掉覆盖并恢复正常（cleanup 里也会做一次，这里先做是为了观察恢复后的稳定性）
 CLEANUPS=()
 step "revert override" revert
 pid=$(unit_prop MainPID)

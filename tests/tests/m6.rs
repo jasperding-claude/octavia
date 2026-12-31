@@ -492,7 +492,6 @@ async fn ac_m6_03_full() {
     recover(duration("OCTAVIA_M6_03_SECONDS", 300)).await
 }
 
-// Reuse this integration-test executable as a minimal engine child.
 #[tokio::test]
 #[ignore = "launched by ac_m6_05_crash"]
 async fn engine_child() {

@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Evaluate the phase 1 gate soak test (docs/phase1-acceptance.md section 4).
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import statistics
+import sys
+from collections import Counter, defaultdict
+
+HELP = """Evaluate the phase 1 gate soak test (docs/phase1-acceptance.md section 4).
 
 Reads what `soak.sh` recorded in <out-dir>:
   monitor.jsonl   `octavia status` every few seconds, disk usage, systemd state
@@ -16,18 +27,7 @@ Usage:
             [--fault-device mb07] [--p99-ms 20] [--plc-device plc01]
 """
 
-from __future__ import annotations
-
-import argparse
-import glob
-import json
-import os
-import statistics
-import sys
-from collections import Counter, defaultdict
-
-GOOD_MASK = 0xC000  # top two quality bits; 0 = Good
-# Seconds around a disturbance during which missing or Bad data is expected.
+GOOD_MASK = 0xC000
 BEFORE, AFTER = 30, 120
 
 
@@ -45,7 +45,6 @@ def duration_s(d):
 
 
 def windows(marks):
-    """Return [(label, start, end)] from start/end pairs and point marks."""
     out, open_ = [], {}
     for m in sorted(marks, key=lambda m: m["t"]):
         if m["phase"] == "start":
@@ -66,7 +65,6 @@ def in_window(t, wins):
 
 
 def in_fault(t, sim_start, every=60, length=5, slack=2):
-    """modbus-sim fails [k*every, k*every+length) seconds after it started."""
     off = (t - sim_start) % every
     return off < length + slack or off > every - slack
 
@@ -89,7 +87,6 @@ class Report:
         text = {True: "通过", False: "未通过", None: "需人工判断"}[ok]
         self.verdicts[gate] = (text, note)
 
-    # GATE-01 -------------------------------------------------------------
     def crashes(self):
         self.p("## GATE-01 引擎无崩溃")
         pids = [(m["t"], m["mainPid"]) for m in self.mon if m.get("mainPid") not in ("", "0", None)]
@@ -111,7 +108,6 @@ class Report:
         self.verdict("GATE-01", not unplanned and not gaps,
                      f"计划外重启 {len(unplanned)} 次，窗口外查询失败 {len(gaps)} 次")
 
-    # GATE-02 -------------------------------------------------------------
     def completeness(self):
         self.p("## GATE-02 采集完整率")
         files = defaultdict(list)
@@ -132,7 +128,7 @@ class Report:
                 with open(f, encoding="utf-8") as fh:
                     rows += [(row["ts"] / 1000, row["quality"]) for row in json.load(fh)]
             period = scan_period(rows)
-            first = self.a.start + 60  # skip the first minute after start
+            first = self.a.start + 60
             seen = {}
             for t, q in rows:
                 k = int((t - first) // period)
@@ -166,7 +162,6 @@ class Report:
         self.verdict("GATE-02", ratio >= 0.9999 and total_unexplained == 0,
                      f"{ratio:.5%}，无法解释 {total_unexplained} 秒")
 
-    # GATE-03 -------------------------------------------------------------
     def latency(self):
         self.p("## GATE-03 延迟 p99")
         per_dev = defaultdict(list)
@@ -195,7 +190,6 @@ class Report:
             self.verdict("GATE-03", worst <= self.a.p99_ms and lag <= 2,
                          f"最大 {worst:.1f} 毫秒（目标 {self.a.p99_ms}），积压 {lag} 批")
 
-    # GATE-04 -------------------------------------------------------------
     def memory(self):
         self.p("## GATE-04 引擎内存")
         series = [(m["t"], m["status"]["engine"]["rss"]) for m in self.mon if m["status"]]
@@ -220,7 +214,6 @@ class Report:
         self.p(f"- 全程最高 {max(r for _, r in series) / 2**20:.1f} MB")
         self.verdict("GATE-04", growth < 5 and b <= a, f"增长 {growth:.2f} MB，前 {a:.2f} / 后 {b:.2f}")
 
-    # GATE-05 -------------------------------------------------------------
     def recovery(self):
         self.p("## GATE-05 扰动后恢复")
 
@@ -244,7 +237,6 @@ class Report:
                      f"最慢 {worst if worst < 10**9 else '未恢复'} 秒；MQTT {mqtt_note(mqtt_ok)}")
 
     def mqtt(self):
-        """Check the subscriber log for lost or repeated samples of one point."""
         if not self.a.mqtt_log:
             self.p("- MQTT 补发：未提供订阅记录（--mqtt-log），需人工判断")
             return None
@@ -275,7 +267,6 @@ class Report:
             self.p(f"  - {fmt(a / 1000)} 到 {fmt(b / 1000)}")
         return dup == 0 and out_of_order == 0 and not unexplained
 
-    # GATE-06 -------------------------------------------------------------
     def disk(self):
         self.p("## GATE-06 磁盘")
         by_day = defaultdict(list)
@@ -289,7 +280,6 @@ class Report:
         self.p("\n对照保留期：保留期过后每天删一张日表，数据目录应在保留期 + 1 天后不再增长")
         self.verdict("GATE-06", None, "按上表与保留期对照")
 
-    # GATE-07 -------------------------------------------------------------
     def plc(self):
         self.p("## GATE-07 真实 PLC")
         files = glob.glob(os.path.join(self.a.out, "history", self.a.plc_device + "*.json"))
@@ -309,7 +299,6 @@ class Report:
         self.p("- 数值抽查需对照 PLC 编程软件，填在记录表里")
         self.verdict("GATE-07", None if bad_outside == 0 else False, f"窗口外 Bad {bad_outside} 个；数值抽查人工判断")
 
-    # GATE-08 -------------------------------------------------------------
     def events(self):
         self.p("## GATE-08 事件")
         path = os.path.join(self.a.out, "events.json")
@@ -352,19 +341,12 @@ class Report:
 
 
 def scan_period(rows):
-    """Most common whole-second gap between consecutive samples (at least 1)."""
     ts = sorted(int(round(t)) for t, _ in rows)
     gaps = Counter(b - a for a, b in zip(ts, ts[1:]) if b > a)
     return max(1, gaps.most_common(1)[0][0]) if gaps else 1
 
 
 def is_healthy(st, fault_device):
-    """All devices but the faulty one online, storage caught up, sinks drained.
-
-    One to three in-memory storage batches and a few queued MQTT messages are
-    normal in steady state; a backlog shows as segments on disk, a sequence
-    lag or a growing queue.
-    """
     devs = st["stats"]["devices"]
     if any(d["state"] != "Online" for k, d in devs.items() if k != fault_device):
         return False
@@ -389,7 +371,7 @@ def fmt(t):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out")
     ap.add_argument("--start", type=int, required=True)
     ap.add_argument("--end", type=int, required=True)

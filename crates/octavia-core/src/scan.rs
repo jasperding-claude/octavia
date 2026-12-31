@@ -53,14 +53,12 @@ impl Group {
         }
     }
     fn pulse(&self) {
-        // A tick already pending when the test freeze begins must not extend liveness.
         if !self.freeze.load(Relaxed) {
             *self.beat.lock() = Instant::now();
         }
     }
 }
 pub(super) struct DeviceTask {
-    // Keep the receiver alive until the last scan releases this device.
     pub groups: watch::Receiver<Vec<Group>>,
     pub pipeline: pipeline::Pipeline,
     pub alarms: alarm::Worker,
@@ -157,7 +155,6 @@ impl DeviceTask {
                             }
                             _ = watchdog.tick() => {
                                 for (g, handle, started) in &mut scans {
-                                    // Throttle replacement attempts independently of scan progress.
                                     let limit = self.options.stall_timeout;
                                     if started.elapsed() < limit || g.beat.lock().elapsed() < limit {
                                         continue;

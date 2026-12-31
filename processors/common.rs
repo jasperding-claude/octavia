@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 wit_bindgen::generate!({path:"../../wit/processor.wit"});
 struct Operator;
-// Keep handles sorted, so ordered device reads normally advance one slot.
-// Sparse or interleaved reads fall back to a binary search.
 thread_local! {static STATES:RefCell<Vec<(u32,State)>>=const{RefCell::new(Vec::new())};}
 impl Guest for Operator {
     fn describe() -> String {
@@ -59,7 +57,6 @@ impl Guest for Operator {
         Ok(())
     }
 }
-// wit-bindgen generates the component ABI.
 #[allow(unsafe_code)]
 mod abi {
     use super::*;

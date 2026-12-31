@@ -9,8 +9,6 @@ import '../l10n/generated/app_localizations.dart';
 
 typedef Rule = ({String severity, String? message, num limit});
 
-// AlarmView carries lifecycle fields only. Mirror Step::alarm_levels for
-// the message, severity overrides and defaults in config.get.
 Future<Map<String, Rule>> alarmRules(McpClient client) async {
   final doc = (await client.configGet()).doc;
   final rules = <String, Rule>{};

@@ -1,4 +1,3 @@
-"""Unit tests for tools/field/fieldtool.py (python3 -m unittest discover -s tools/field)."""
 import json
 import os
 import socket
@@ -45,7 +44,7 @@ class Channels(unittest.TestCase):
         self.assertEqual([c["id"] for c in doc["channels"]], ["machine", "field-plc", "field-rtu"])
         self.assertNotIn("old", doc["channels"][1])
         self.assertEqual(doc["node"], {"id": "gw"})
-        self.assertEqual(len(current["doc"]["channels"]), 2)  # input untouched
+        self.assertEqual(len(current["doc"]["channels"]), 2)
 
 
 class History(unittest.TestCase):
@@ -88,7 +87,6 @@ class Devices(unittest.TestCase):
 
 
 class FakeModbus(threading.Thread):
-    """Answers one read request with fixed register values."""
 
     def __init__(self, registers):
         super().__init__(daemon=True)

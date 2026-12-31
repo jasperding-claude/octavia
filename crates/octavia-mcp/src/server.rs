@@ -31,9 +31,6 @@ impl Drop for Session {
         }
     }
 }
-// Dropping an unread HTTP/1 body can close the socket during the client's
-// upload, so it sees a broken pipe instead of the 401. Discard frames without
-// buffering them, and bound the work even for slow or oversized requests.
 async fn discard_body(mut body: Body, mut remaining: usize) {
     while let Some(Ok(frame)) =
         std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
@@ -298,8 +295,6 @@ mod tests {
         let chunk = format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len());
         tokio::time::timeout(Duration::from_secs(10), async {
             for i in 0..100 {
-                // Force headers to arrive first on the fresh socket, then reuse it
-                // for ordinary chunked POSTs like Dart's HttpClient sends.
                 let expect = if i == 0 { "Expect: 100-continue\r\n" } else { "" };
                 let headers = format!("POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer wrong\r\nTransfer-Encoding: chunked\r\n{expect}\r\n");
                 socket.write_all(headers.as_bytes()).await?;

@@ -111,14 +111,12 @@ fn process_count() -> Option<i64> {
     let mut info = PERFORMANCE_INFORMATION::default();
     let size = std::mem::size_of_val(&info) as u32;
     #[allow(unsafe_code)]
-    // SAFETY: info is a writable PERFORMANCE_INFORMATION of exactly size bytes.
     let ok = unsafe { K32GetPerformanceInfo(&mut info, size) };
     (ok != 0).then_some(i64::from(info.ProcessCount))
 }
 
 #[cfg(target_os = "linux")]
 fn process_count() -> Option<i64> {
-    // Only thread group leaders appear as numeric entries at the procfs root.
     let mut count = 0;
     for entry in std::fs::read_dir("/proc").ok()? {
         if entry

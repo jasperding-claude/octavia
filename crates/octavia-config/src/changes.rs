@@ -211,7 +211,6 @@ fn calculate(old: &ConfigDocument, new: &ConfigDocument) -> (ConfigDiff, ChangeP
             changed.insert(format!("tpl/{id}"));
         },
     );
-    // Propagate through nested template references, including shared dependencies.
     loop {
         let size = changed.len();
         for (name, steps) in &new.pipeline_templates {

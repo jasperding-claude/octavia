@@ -49,7 +49,6 @@ class LiveFeed {
   }
 }
 
-// Serialize teardown and re-entry because McpClient shares a stream per URI.
 class DeviceSubscription {
   DeviceSubscription(this.client);
   final McpClient client;
@@ -68,9 +67,7 @@ class DeviceSubscription {
       if (old != null) {
         try {
           await client.unsubscribe(old);
-        } on Exception {
-          /* Session closed. */
-        }
+        } on Exception catch (_) {}
       }
       if (id == null || generation != _generation) return null;
       final feed = LiveFeed(await client.deviceGet(id));

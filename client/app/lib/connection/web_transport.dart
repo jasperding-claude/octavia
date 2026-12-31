@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:octavia_mcp/octavia_mcp.dart';
 
-/// Browser fetch handles certificate trust. C1's native transport uses dart:io.
 class WebTransport implements McpTransport {
   WebTransport(Uri address, this._token) : _endpoint = address.resolve('/mcp');
   final Uri _endpoint;
@@ -95,8 +94,7 @@ class WebTransport implements McpTransport {
       if (_session != null) {
         await _send('DELETE').timeout(const Duration(seconds: 1));
       }
-    } on Exception {
-      // A stopped engine may already have dropped the session.
+    } on Exception catch (_) {
     } finally {
       reset();
     }

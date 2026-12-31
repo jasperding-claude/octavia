@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Helpers for the phase 1 field scripts (tools/field/*.sh). Standard library only.
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import socket
+import struct
+import sys
+import urllib.request
+
+PROTOCOL_VERSION = "2025-11-25"
+
+HELP = """Helpers for the phase 1 field scripts (tools/field/*.sh). Standard library only.
 
 Subcommands (all print JSON or a plain value; exit 0 = ok, 1 = check failed, 2 = usage):
   channel {rtu,plc,opcua}            build a config channel from field.env variables
@@ -17,25 +30,9 @@ Subcommands (all print JSON or a plain value; exit 0 = ok, 1 = check failed, 2 =
   fingerprint FILE                   SHA-1 and SHA-256 of a DER or PEM certificate
   opcua-read ENDPOINT NODE           read one node with asyncua (if installed)
 """
-import argparse
-import base64
-import hashlib
-import json
-import os
-import re
-import socket
-import struct
-import sys
-import urllib.request
-
-PROTOCOL_VERSION = "2025-11-25"
-
-
-# ---------- config ----------
 
 
 def parse_points(spec, type_last=True):
-    """'id:addr:type id2:addr2:type2' -> [(id, addr, type)]; the address may contain ':'."""
     points = []
     for item in (spec or "").split():
         pid, rest = item.split(":", 1)
@@ -126,7 +123,6 @@ def channel(kind, env):
 
 
 def merge(current, channels):
-    """Return the config document with `channels` added (same id replaced), rest unchanged."""
     doc = current["doc"] if "doc" in current else current
     doc = json.loads(json.dumps(doc))
     ids = {c["id"] for c in channels}
@@ -134,20 +130,10 @@ def merge(current, channels):
     return doc
 
 
-# ---------- checks ----------
-
-
 def check_history(rows, interval_s, from_ms, to_ms):
-    """Expect one sample per interval over [from, to] and all quality 0.
-
-    The first and last interval may be cut by the window edges, so the expected
-    count is window/interval with one sample of slack, and the largest gap
-    between consecutive samples must stay below 1.5 intervals.
-    """
     samples = sorted(r["ts"] for r in rows if r.get("ts") is not None)
     bad = [r for r in rows if r.get("quality") not in (0, None)]
     if interval_s <= 0:
-        # Subscriptions (OPC UA) only report changes: check quality only.
         return {"ok": bool(samples) and not bad, "samples": len(samples), "bad_quality": len(bad)}
     expected = (to_ms - from_ms) / (interval_s * 1000.0)
     gaps = [b - a for a, b in zip(samples, samples[1:])]
@@ -189,13 +175,10 @@ def close_enough(a, b, rel):
     return abs(a - b) <= rel * max(abs(a), abs(b))
 
 
-# ---------- Modbus TCP (independent reader) ----------
-
 WORDS = {"int16": 1, "uint16": 1, "int32": 2, "uint32": 2, "float32": 2, "int64": 4, "uint64": 4, "float64": 4}
 
 
 def parse_address(addr):
-    """'40001' or '400001' -> (function, offset). 3xxxx = input registers, 4xxxx = holding."""
     addr = addr.split(".")[0]
     if not addr.isdigit() or addr[0] not in "34" or len(addr) < 5:
         raise ValueError(f"unsupported register address {addr!r}")
@@ -244,9 +227,6 @@ def _recv(s, n):
             raise RuntimeError("connection closed")
         data += chunk
     return data
-
-
-# ---------- MCP client ----------
 
 
 class Mcp:
@@ -310,11 +290,7 @@ def mcp_main(args):
     return 0
 
 
-# ---------- Claude Code stream-json ----------
-
-
 def claude_tools(lines):
-    """[(tool name, ok, text)] from Claude Code's stream-json events, in call order."""
     calls, results = [], {}
     for line in lines:
         line = line.strip()
@@ -336,12 +312,8 @@ def claude_tools(lines):
 
 
 def tool_matches(claude_name, tool):
-    """Claude Code names MCP tools mcp__<server>__<tool>, with characters outside [A-Za-z0-9_-] replaced."""
     norm = re.sub(r"[^A-Za-z0-9_-]", "_", tool)
     return claude_name.endswith("__" + norm) or claude_name.endswith("__" + tool)
-
-
-# ---------- certificates and OPC UA ----------
 
 
 def fingerprint(path):
@@ -371,16 +343,13 @@ def opcua_read(endpoint, node, username=None, password=None):
         client.disconnect()
 
 
-# ---------- CLI ----------
-
-
 def load(path):
     with open(path) as f:
         return json.load(f)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("channel")
     c.add_argument("kind", choices=["rtu", "plc", "opcua"])

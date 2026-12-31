@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# M8-04 Modbus RTU（现场手册 6.1 节）。在网关上运行，接好 RS-485 转换器和仪表，field.env 里填好 RTU_*。
-#   m8-04.sh [--env 文件] [--keep-config]
-# 自动完成：让服务用户能访问串口 → 把 RTU 通道加进当前配置并应用 → 连续运行 M8_DURATION（默认 1 小时）
-# → 在第 10%、50%、90% 时抽查（脚本显示引擎读数，请你输入仪表面板上的数值）→ 检查 failures 为 0、
-# 每秒一条且全部 Good → 回滚到测试前的配置（--keep-config 则保留）。
-usage() { sed -n '2,7p' "$0"; }
+usage() {
+  cat <<'EOF'
+M8-04 Modbus RTU（现场手册 6.1 节）。在网关上运行，接好 RS-485 转换器和仪表，field.env 里填好 RTU_*。
+  m8-04.sh [--env 文件] [--keep-config]
+自动完成：让服务用户能访问串口 → 把 RTU 通道加进当前配置并应用 → 连续运行 M8_DURATION（默认 1 小时）
+→ 在第 10%、50%、90% 时抽查（脚本显示引擎读数，请你输入仪表面板上的数值）→ 检查 failures 为 0、
+每秒一条且全部 Good → 回滚到测试前的配置（--keep-config 则保留）。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=m8lib.sh

@@ -3,7 +3,6 @@ import 'package:test/test.dart';
 
 import 'engine.dart';
 
-/// Record the actual arguments while forwarding every call to the engine.
 class CheckedTools implements ToolCaller {
   final McpClient client;
   final Map<String, Json> schemas;

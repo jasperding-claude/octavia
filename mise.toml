@@ -1,25 +1,19 @@
-# Octavia 项目用到的技术版本，进入仓库目录后执行 `mise install` 安装（包括 Rust）。
-# Rust 也由 mise 安装，但版本、组件和 Wasm 目标只写在 rust-toolchain.toml：下面的设置让 mise 读取它，
-# 没有 rustup 时 mise 会先装好 rustup。改了 rust-toolchain.toml 之后要重新执行一次 mise install。
-# 系统级依赖（C 编译器、pkg-config、GTK/libsecret 开发库、Xvfb、密钥环、Mosquitto、socat、musl-tools、Docker）
-# 不归 mise 管，用系统包管理器安装，见 docs/phase1-design.md 第 2 节和 docs/ci-self-hosted.md。
 [settings]
 idiomatic_version_file_enable_tools = ["rust"]
 
 [tools]
-dotnet = "10"     # C# 驱动宿主
-python = "3.13"   # tools/soak 报告脚本等
-node = "22"       # Node.js
-flutter = "3.50.4"  # Flutter 客户端、本地控制台、Web 控制台（阶段 2）
-cmake = "3.31.12"  # 构建 open62541（OPC UA 互操作测试）和 Flutter Linux 桌面；4.x 不兼容 open62541 的旧 CMake 脚本
-ninja = "1.13.2"   # Flutter Linux 桌面构建
-java = "temurin-17.0.21+9"  # Android 构建（Gradle）
-# 开发与 CI 辅助工具
-gh = "2.108.0"           # GitHub CLI：查看 PR、CI 运行
-jq = "1.8.2"             # 处理 gh 输出的 JSON
-actionlint = "1.7.12"    # 改 .github/workflows 后在本地检查
-shellcheck = "0.12.0"    # 检查 tools/ 下的 shell 脚本（本地 CI 用）
+dotnet = "10"
+python = "3.13"
+node = "22"
+flutter = "3.50.4"
+cmake = "3.31.12"
+ninja = "1.13.2"
+java = "temurin-17.0.21+9"
+gh = "2.108.0"
+jq = "1.8.2"
+actionlint = "1.7.12"
+shellcheck = "0.12.0"
 
 [tasks.local-ci]
-description = "开 PR 前的本地 CI（GitHub 上不跑 CI），见 tools/local-ci.sh"
+description = "推送前的本地 CI，按改动范围选择检查"
 run = "tools/local-ci.sh"

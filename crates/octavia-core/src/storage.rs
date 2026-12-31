@@ -31,7 +31,6 @@ pub(super) struct Instance {
     client: Arc<RwLock<Option<Client>>>,
     pub heartbeat: Arc<Mutex<Instant>>,
 }
-// A failed Core::start or an implicit Core drop must also stop the supervisor.
 struct Consumer(JoinHandle<()>);
 impl Drop for Consumer {
     fn drop(&mut self) {
@@ -231,7 +230,6 @@ impl Core {
             .clone()
             .ok_or_else(|| Status::unavailable("storage unavailable"))
     }
-    /// Read the first configured store over [start,end) in Unix milliseconds.
     pub async fn history(
         &self,
         point_ids: Vec<String>,
@@ -251,7 +249,6 @@ impl Core {
             .into_inner()
             .rows)
     }
-    /// Read events from the first configured store in [start,end) Unix milliseconds.
     pub async fn history_events(&self, start: i64, end: i64) -> Result<Vec<Event>, Status> {
         self.reader()?
             .query_events(EventQuery {

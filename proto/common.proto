@@ -5,10 +5,10 @@ message Empty {}
 
 message Value {
   oneof kind {
-    double f64 = 1; // Floating-point measurement
-    int64 i64 = 2; // Signed integer measurement
-    bool bool = 3; // Logical state
-    string str = 4; // UTF-8 text
+    double f64 = 1;
+    int64 i64 = 2;
+    bool bool = 3;
+    string str = 4;
   }
 }
 
@@ -33,41 +33,41 @@ enum Severity {
 }
 
 message PluginInfo {
-  string id = 1; // Stable plugin identifier
-  string version = 2; // Plugin version
-  string sdk_version = 3; // SDK version
-  string language = 4; // Implementation language
-  string kind = 5; // Plugin category
-  string params_schema = 6; // JSON Schema for configuration
-  repeated string capabilities = 7; // Supported feature names
+  string id = 1;
+  string version = 2;
+  string sdk_version = 3;
+  string language = 4;
+  string kind = 5;
+  string params_schema = 6;
+  repeated string capabilities = 7;
 }
 
 message Quality {
-  uint32 bits = 1; // Low 16 bits only. Bits 15..14 encode Good (0), Uncertain (1), Bad (2). Remaining bits identify the subcode.
+  uint32 bits = 1;
 }
 
 message Sample {
-  uint32 point = 1; // Engine point handle
-  int64 source_ts = 2; // Source Unix milliseconds
-  int64 server_ts = 3; // Receipt Unix milliseconds
-  Value value = 4; // Observed value
-  Quality quality = 5; // Measurement status
+  uint32 point = 1;
+  int64 source_ts = 2;
+  int64 server_ts = 3;
+  Value value = 4;
+  Quality quality = 5;
 }
 
 message Event {
-  string id = 1; // Event UUID
-  int64 ts = 2; // Unix milliseconds
-  EventKind kind = 3; // Event category
-  string source = 4; // Originating entity identifier
-  Severity severity = 5; // Impact level
-  string payload_json = 6; // JSON event details
+  string id = 1;
+  int64 ts = 2;
+  EventKind kind = 3;
+  string source = 4;
+  Severity severity = 5;
+  string payload_json = 6;
 }
 
 message OpenRequest {
-  string params_json = 1; // Plugin configuration JSON
+  string params_json = 1;
 }
 
 message HealthReply {
-  bool healthy = 1; // Ready for requests
-  string message = 2; // Diagnostic details
+  bool healthy = 1;
+  string message = 2;
 }

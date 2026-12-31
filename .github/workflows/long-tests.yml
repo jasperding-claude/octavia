@@ -49,7 +49,6 @@ env:
 jobs:
   long-tests:
     runs-on: [self-hosted, Linux, X64, octavia]
-    # About 4h 20m of timed workloads, plus release builds and verification.
     timeout-minutes: 360
     defaults:
       run:
@@ -75,7 +74,6 @@ jobs:
             exit 1
           fi
           missing=()
-          # System packages only (docs/ci-self-hosted.md 3.1); CMake comes from mise.toml.
           for c in cc clang pkg-config mosquitto socat; do
             command -v "$c" >/dev/null || missing+=("$c")
           done
@@ -86,10 +84,6 @@ jobs:
 
       - name: Repair an interrupted .NET install
         if: runner.os == 'Linux'
-        # A cancelled run can stop dotnet-install half way: the SDK folder is
-        # there but the dotnet host is not, and mise then reports "already
-        # installed" and fails on every later run. Only mise's own .NET folders
-        # in the runner user's home are removed; mise reinstalls them next.
         run: |
           root="$HOME/.local/share/mise/dotnet-root"
           if [ -d "$root" ] && [ ! -x "$root/dotnet" ]; then
@@ -98,8 +92,6 @@ jobs:
           fi
       - name: .NET, CMake and Rust from mise.toml
         if: runner.os == 'Linux'
-        # Rust comes from mise too: mise reads rust-toolchain.toml (version, components,
-        # targets) and installs rustup in the runner user's home when it is missing.
         uses: jdx/mise-action@v2
         with:
           install_args: dotnet cmake rust
@@ -132,7 +124,6 @@ jobs:
           for value in "$OCTAVIA_SOAK_MINUTES" "$OCTAVIA_M6_MINUTES" "$OCTAVIA_M6_08_MINUTES" "$M10_WARMUP_SECONDS"; do
             [[ "$value" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Durations must be positive integers"; exit 1; }
           done
-          # The first RSS sample is collected after 300 seconds.
           if [[ ",$selected," == *,M6-08,* && "$OCTAVIA_M6_08_MINUTES" -lt 5 ]]; then
             echo "::error::M6-08 requires at least 5 minutes"
             exit 1
@@ -245,7 +236,6 @@ jobs:
               measurements=—
               if [[ -f "$base.result" ]]; then
                 read -r result duration < "$base.result"
-                # Include all device groups and benchmark iterations.
                 measurements=$(
                   grep -E -e '^(d[0-9]+ [0-9]+ samples|[0-9]+ (samples,|ms group)|p50 )' \
                           -e '^(M6-(01|03|06|08) |async-opcua |M8-(08|15) |M9-04 |engine .*RSS)' "$base.log" |

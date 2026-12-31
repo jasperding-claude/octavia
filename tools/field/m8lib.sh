@@ -1,10 +1,5 @@
 # shellcheck shell=bash
-# M8-04、M8-10 共用：把真实设备通道加进当前配置、运行一段时间、抽查数值、检查失败次数和历史数据，
-# 最后回滚到测试前的配置版本。由 m8-04.sh、m8-10.sh source。
-#
-# m8_run <通道种类...>   种类：rtu、plc、opcua（fieldtool.py channel 生成通道）
 
-# 设备 ID 与通道种类的对应（fieldtool.py 里固定）
 m8_device() {
   case "$1" in rtu) echo rtu01 ;; plc) echo plc01 ;; opcua) echo ua01 ;; esac
 }
@@ -12,12 +7,10 @@ m8_points() {
   case "$1" in rtu) echo "$RTU_POINTS" ;; plc) echo "$PLC_POINTS" ;; opcua) echo "$OPCUA_POINTS" ;; esac
 }
 
-# 引擎当前读数：point_value <点位ID>
 point_value() {
   octavia_json point read "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]]["value"])' "$1"
 }
 
-# 独立读数：independent_value <种类> <地址> <类型>；读不了返回 1
 independent_value() {
   case "$1" in
     plc)
@@ -32,7 +25,6 @@ independent_value() {
   esac
 }
 
-# 抽查一次全部点位
 spot_check() {
   local kind="$1" round="$2" item pid rest addr typ engine other
   for item in $(m8_points "$kind"); do
@@ -60,7 +52,6 @@ spot_check() {
   done
 }
 
-# OPC UA 证书：服务器证书被拒绝时显示指纹并决定是否信任；告诉用户要在服务器上信任哪张客户端证书
 opcua_trust() {
   local pki="${OCTAVIA_DATA:-/var/lib/octavia}/pki/opcua" f fp sha own
   [ "${OPCUA_SECURITY_POLICY:-None}" = None ] && return 0
@@ -128,7 +119,6 @@ m8_run() {
   done
   while [ "$(now)" -lt "$end" ]; do sleep $((end - $(now) > 30 ? 30 : end - $(now))); done
 
-  # 历史窗口两头各让出一点（最多 5 秒），避开开始和结束时刻不完整的扫描周期
   local margin=$((dur / 10 < 5 ? dur / 10 : 5))
   for kind in $kinds; do
     dev=$(m8_device "$kind")

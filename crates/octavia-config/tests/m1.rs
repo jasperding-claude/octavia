@@ -20,7 +20,6 @@ fn catalog() -> StaticCatalog {
     }
     c
 }
-// Section 6.2 references a template whose body is omitted from the example.
 fn yaml() -> String {
     format!("{YAML}pipelineTemplates: {{ pressure-clean: [] }}\n")
 }

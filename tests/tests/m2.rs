@@ -56,7 +56,6 @@ fn example() -> &'static str {
     static EXE: OnceLock<String> = OnceLock::new();
     EXE.get_or_init(|| build_artifact("octavia-sdk", "--example", "null_driver"))
 }
-/// 本测试不在插件所在的包里，`CARGO_BIN_EXE_*` 不可用，改为让 Cargo 构建并给出产物路径。
 fn build_artifact(package: &str, kind: &str, name: &str) -> String {
     let out = std::process::Command::new(env!("CARGO"))
         .args([

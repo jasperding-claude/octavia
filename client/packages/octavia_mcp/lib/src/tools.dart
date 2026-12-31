@@ -123,7 +123,6 @@ PluginProcess _process(Json p) => (
   metrics: rows(p['metrics']),
 );
 
-/// Shared wire format of alarm.list and octavia://alarms/active.
 List<Alarm> decodeAlarms(Object? v) => rows(v)
     .map(
       (r) => (
@@ -139,7 +138,6 @@ List<Alarm> decodeAlarms(Object? v) => rows(v)
     )
     .toList();
 
-/// Times in tool arguments and samples are Unix milliseconds.
 extension OctaviaTools on ToolCaller {
   Future<T> _invoke<T>(
     String name,

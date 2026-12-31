@@ -298,8 +298,6 @@ async fn main() -> anyhow::Result<()> {
     sidecar::serve_storage(Sqlite::default(), args.listen).await
 }
 
-// SQL reduces each day independently. Keep sums and counts so a bucket
-// spanning midnight is weighted by observations, not by days.
 #[derive(Default)]
 struct Bucket {
     row: Row,
@@ -366,7 +364,7 @@ fn query(c: &Connection, mut q: QueryRequest) -> anyhow::Result<QueryReply> {
                     source_ts: r.get(0)?,
                     server_ts: r.get(1)?,
                     quality: Some(common::Quality { bits: r.get(2)? }),
-                    point: 0, // Historical identity is carried by Row.point_id.
+                    point: 0,
                     value: Some(value.into()),
                 };
                 if let Some(n) = q.buckets {

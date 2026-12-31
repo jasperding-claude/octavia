@@ -58,7 +58,6 @@ class BearerToken implements Credentials {
   Future<String> authorization() async => 'Bearer $token';
 }
 
-/// One session at a time. reset drops the session but retains the TLS pin.
 abstract interface class McpTransport {
   String? get fingerprint;
   Future<Json?> post(Json message, Cancellation cancellation);
@@ -114,7 +113,6 @@ Stream<Json> events(Stream<List<int>> bytes) async* {
       if (data.isNotEmpty) {
         final text = data.join('\n');
         data.clear();
-        // rmcp can prime a stream with an empty event.
         if (text.trim().isNotEmpty) yield parseObject(text);
       }
     } else if (line.startsWith('data:')) {

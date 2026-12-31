@@ -1,7 +1,5 @@
-# Rust 版本的唯一来源：cargo、rustup、mise 和 CI 都读这个文件。
 [toolchain]
 channel = "1.97"
 components = ["rustfmt", "clippy"]
-# wasm32-wasip2：官方算子（WebAssembly 组件）；wasm32-unknown-unknown：poc/ 里的算子
 targets = ["wasm32-wasip2", "wasm32-unknown-unknown"]
 profile = "minimal"

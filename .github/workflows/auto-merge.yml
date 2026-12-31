@@ -19,7 +19,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 作业名会作为检查出现在 PR 上（打标签触发时），判定 CI 时要排除它自己
   auto-merge:
     runs-on: ubuntu-latest
     env:
@@ -38,7 +37,6 @@ jobs:
           fi
           echo "待合并队列：$(tr '\n' ' ' <<<"$prs")"
 
-          # CI 状态：success / pending / failure。没有任何检查时视为还没跑，按 pending 处理。
           ci_state() {
             local sha=$1 runs statuses
             runs=$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" \
@@ -72,7 +70,6 @@ jobs:
               echo "::warning::PR #$n 的 CI 未通过，停止合并，后面的 PR 等它修好或去掉标签。"
               exit 0
             fi
-            # mergeable 由 GitHub 异步计算，前一个 PR 刚合并时需要等几秒
             mergeable=null
             for _ in 1 2 3 4 5 6; do
               mergeable=$(gh api "repos/$REPO/pulls/$n" --jq '.mergeable')
@@ -84,7 +81,6 @@ jobs:
               exit 0
             fi
             echo "合并 PR #$n（CI 已通过）..."
-            # 带上 sha：CI 通过后又有新提交时 GitHub 会拒绝合并
             if gh api -X PUT "repos/$REPO/pulls/$n/merge" -f merge_method=merge -f sha="$sha" >/dev/null; then
               echo "PR #$n 已合并。"
             else
@@ -97,21 +93,16 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          # macOS 自带 bash 3.2 会把紧跟在变量名后的中文字符当成变量名的一部分，
-          # 所以中文前的变量一律写成 ${var}。
-          # 已合并 PR 的源分支：只删本仓库的分支，跳过 main；
-          # 分支在合并后又有新提交，或仍有打开的 PR 用它，都不删。
           open_refs=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[] | .head.ref, .base.ref' | sort -u)
           gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" \
             --jq ".[] | select(.merged_at != null) | select(.head.repo.full_name == \"$REPO\") | \"\(.head.ref) \(.head.sha) \(.number)\"" |
           while read -r ref sha n; do
-            # 同一分支有多个已合并 PR 时，只看最近的那个
             grep -qxF "$ref" <<<"${seen:-}" && continue
             seen="${seen:-}"$'\n'"$ref"
             [ "$ref" = "$BASE" ] && continue
             grep -qxF "$ref" <<<"$open_refs" && { echo "跳过 ${ref}：仍有打开的 PR。"; continue; }
             enc=$(jq -rn --arg r "$ref" '$r|@uri')
-            cur=$(gh api "repos/$REPO/branches/$enc" --jq '.commit.sha' 2>/dev/null) || continue  # 分支已不存在
+            cur=$(gh api "repos/$REPO/branches/$enc" --jq '.commit.sha' 2>/dev/null) || continue
             if [ "$cur" != "$sha" ]; then
               echo "跳过 ${ref}：PR #$n 合并后又有新提交。"
               continue

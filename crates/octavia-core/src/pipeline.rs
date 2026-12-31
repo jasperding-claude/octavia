@@ -1,7 +1,3 @@
-//! Short names resolve as octavia.processor.<name>. Integers round to nearest
-//! (ties away from zero), booleans use > 0.5 after the final numeric stage.
-//! A FIFO permit per shard orders batches before spawn_blocking. This keeps
-//! compilation, guest execution and trap recovery off the async workers.
 use super::*;
 use anyhow::{ensure, Context, Result};
 use octavia_config::{PluginRef, Step};
@@ -13,8 +9,6 @@ use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
     hash::{Hash, Hasher},
 };
-/// A template reference can supply `overrides: [{use: scale, k: 2}]`.
-/// Each override replaces the first matching step, including all its params.
 type Templates = BTreeMap<String, Vec<Step>>;
 pub(super) fn expand(
     steps: &[Step],
@@ -239,7 +233,6 @@ impl Pipeline {
                 "wrong processor"
             );
             let module = Module::load(plugin.entry, inner.limits)?;
-            // Hold the batch gate only for migration. Stage every replacement before committing.
             let mut versions = inner.versions.write();
             let mut staged = vec![];
             for (i, shard) in inner.shards.iter().enumerate() {

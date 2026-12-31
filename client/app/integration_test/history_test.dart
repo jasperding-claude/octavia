@@ -19,8 +19,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../packages/octavia_mcp/test/engine.dart';
 
-// Clone the simulator's own indexed UTC partition with the engine stopped.
-// Use a complete previous day, disjoint from live simulator writes.
 Future<Window> seed(Engine engine) async {
   await engine.admin.close();
   await engine.stop();
@@ -71,7 +69,6 @@ void main() {
     final range = await seed(engine);
     final client = engine.client();
     await client.connect();
-    // Build the localized shell before timing the user's point selection.
     final showPlot = ValueNotifier(false);
     await t.pumpWidget(
       MaterialApp(
@@ -93,7 +90,6 @@ void main() {
     );
     await t.pumpAndSettle();
     await binding.waitUntilFirstFrameRasterized;
-    // Let the engine deliver any pending shell frame timings first.
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     final frames = <FrameTiming>[];
     void record(List<FrameTiming> timings) => frames.addAll(timings);
@@ -123,7 +119,6 @@ void main() {
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .length;
-    // Independent raw queries with different boundaries from the exporter.
     var count = 0;
     for (int from = range.from; from < range.to; from += 7200000) {
       count += (await client.historyQuery(

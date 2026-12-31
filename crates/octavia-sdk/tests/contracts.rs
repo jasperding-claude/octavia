@@ -21,7 +21,6 @@ fn ac_m0_03_wit_contract() {
 fn ac_m3_subscribe_period_wire_compatibility() -> Result<(), prost::DecodeError> {
     use octavia_sdk::proto::driver::ReadBatchRequest;
     use prost::Message;
-    // A pre-M3 polling request omits field 3.
     let mut request = ReadBatchRequest::decode(&b"\x0a\x01d"[..])?;
     assert_eq!(request.device_id, "d");
     assert_eq!(request.period_ms, 0);

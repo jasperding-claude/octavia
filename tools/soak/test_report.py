@@ -1,5 +1,3 @@
-"""Unit tests for report.py: python3 -m unittest discover -s tools/soak"""
-
 import contextlib
 import io
 import json
@@ -78,7 +76,7 @@ class WindowTests(unittest.TestCase):
 
     def test_fault_window(self):
         self.assertTrue(report.in_fault(START + 3, START))
-        self.assertTrue(report.in_fault(START + 60 + 6, START))  # slack
+        self.assertTrue(report.in_fault(START + 60 + 6, START))
         self.assertFalse(report.in_fault(START + 30, START))
 
     def test_scan_period(self):
@@ -106,7 +104,6 @@ class ReportTests(unittest.TestCase):
                      "status": status()} for i in range(61)])
         fx.marks([{"t": START + 300, "label": "kill-modbus", "phase": "point"}])
         fx.history("mb00_r0", [(t, 0) for t in range(START, START + 600)])
-        # mb07 fails 5 s per minute: Bad there is explained.
         fx.history("mb07_r0", [(t, 0x8001 if report.in_fault(t, START, slack=0) else 0)
                                for t in range(START, START + 600)])
         text = fx.run("--p99-ms", "20")
@@ -131,13 +128,13 @@ class ReportTests(unittest.TestCase):
     def test_memory_growth(self):
         fx = self.fixture()
         end = START + 60 * 3600
-        grow = lambda t: (60 << 20) + int((t - START) / 3600 * (1 << 20))  # 1 MB per hour
+        grow = lambda t: (60 << 20) + int((t - START) / 3600 * (1 << 20))
         fx.monitor([{"t": t, "du": 1, "free": 1, "mainPid": "1", "nRestarts": "0",
                      "status": status(rss=grow(t))} for t in range(START, end, 600)])
         fx.marks([])
         text = fx.run(end=end)
         self.assertEqual(verdict(text, "GATE-04"), "未通过")
-        self.assertIn("增长 3", text)  # about 35 MB over 24..60 h
+        self.assertIn("增长 3", text)
 
     def test_mqtt_log(self):
         fx = self.fixture()
@@ -146,7 +143,7 @@ class ReportTests(unittest.TestCase):
         fx.marks([])
         log = os.path.join(fx.dir, "mqtt.log")
         with open(log, "w") as f:
-            for t in [*range(START, START + 100), START + 99]:  # one duplicate
+            for t in [*range(START, START + 100), START + 99]:
                 f.write(json.dumps({"points": [{"id": "sim00_s0", "ts": t * 1000}]}) + "\n")
         text = fx.run("--mqtt-log", log)
         self.assertIn("重复 1 条", text)

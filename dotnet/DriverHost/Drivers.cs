@@ -25,7 +25,6 @@ public static class DriverFactory
     }
 }
 
-// Pull adaptation of the prototype. Core owns the scan clock.
 public sealed class SimulatorDriver : IDriver
 {
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -66,7 +65,6 @@ public sealed class SimulatorDriver : IDriver
         if (name.Contains("开关") || name.Contains("switch"))
             return Math.Sin(now * 0.5) > 0 ? 1.0 : 0.0;
 
-        // 默认随机波形
         return 50.0 + 30.0 * Math.Sin(now * 0.07 + handle) + Random.Shared.NextDouble() * 5.0;
     }
 

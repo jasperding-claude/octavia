@@ -1,64 +1,63 @@
-//! Configuration generator for the phase 1 gate soak test
-//! (`docs/phase1-acceptance.md` section 4, `docs/phase1-field-runbook.md`).
-//!
-//! The generated document has 10 000 points on a 1 s cycle:
-//! 8 Modbus TCP devices served by `tools/modbus-sim` on another machine
-//! (1 000 float32 points each, device 7 is the one with periodic faults) and
-//! 2 simulator-driver devices (1 000 points each), plus the host-monitoring
-//! device, optional real PLC points, SQLite storage and an MQTT sink.
-
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// Modbus devices served by `modbus-sim`.
 pub const MODBUS_DEVICES: u16 = 8;
-/// Simulator-driver devices.
+
 pub const SIM_DEVICES: u16 = 2;
-/// Points per simulated device.
+
 pub const POINTS_PER_DEVICE: u32 = 1000;
-/// Index of the `modbus-sim` device started with `--fault-device`.
+
 pub const FAULT_DEVICE: u16 = 7;
 
 #[derive(clap::Args, Debug)]
 pub struct SoakArgs {
-    /// Address of the machine running `modbus-sim --bind 0.0.0.0`.
-    #[arg(long)]
+    #[arg(
+        help = "Address of the machine running `modbus-sim --bind 0.0.0.0`",
+        long
+    )]
     pub sim_host: String,
-    /// First `modbus-sim` port; device i is on sim_base_port + i.
-    #[arg(long, default_value_t = 15020)]
+    #[arg(
+        help = "First `modbus-sim` port; device i is on sim_base_port + i",
+        long,
+        default_value_t = 15020
+    )]
     pub sim_base_port: u16,
-    /// MQTT broker URL, such as tcp://192.168.1.20:1883.
-    #[arg(long)]
+    #[arg(help = "MQTT broker URL, such as tcp://192.168.1.20:1883", long)]
     pub mqtt: String,
-    /// Node id written into the configuration and MQTT topics.
-    #[arg(long, default_value = "soak-gw")]
+    #[arg(
+        help = "Node id written into the configuration and MQTT topics",
+        long,
+        default_value = "soak-gw"
+    )]
     pub node: String,
-    /// SQLite retention.
-    #[arg(long, default_value = "1d")]
+    #[arg(help = "SQLite retention", long, default_value = "1d")]
     pub retention: String,
-    /// Store simulated points by sampling at this period instead of storing
-    /// every sample (`storage: {mode: sample}`); real PLC and host points are
-    /// always stored in full.
-    #[arg(long)]
+    #[arg(
+        help = "Store simulated points by sampling at this period instead of storing every sample (`storage: {mode: sample}`); real PLC and host points are always stored in full",
+        long
+    )]
     pub store_every: Option<String>,
-    /// Real PLC address (Modbus TCP); omit when no PLC is connected.
-    #[arg(long)]
+    #[arg(
+        help = "Real PLC address (Modbus TCP); omit when no PLC is connected",
+        long
+    )]
     pub plc_host: Option<String>,
     #[arg(long, default_value_t = 502)]
     pub plc_port: u16,
     #[arg(long, default_value_t = 1)]
     pub plc_unit: u8,
-    /// Real PLC point as `[id:]address:type`, such as `40001:int16` or
-    /// `speed:40003:float32`; repeatable.
-    #[arg(long = "plc-point")]
+    #[arg(
+        help = "Real PLC point as `[id:]address:type`, such as `40001:int16` or `speed:40003:float32`; repeatable",
+        long = "plc-point"
+    )]
     pub plc_points: Vec<String>,
-    /// Add one small simulator device `sim-extra` (the hour-24
-    /// `config apply` disturbance).
-    #[arg(long)]
+    #[arg(
+        help = "Add one small simulator device `sim-extra` (the hour-24 `config apply` disturbance)",
+        long
+    )]
     pub extra_device: bool,
-    /// Output file.
-    #[arg(long, default_value = "soak.yaml")]
+    #[arg(help = "Output file", long, default_value = "soak.yaml")]
     pub out: PathBuf,
 }
 
@@ -66,7 +65,6 @@ fn period(s: &str, what: &str) -> Result<()> {
     humantime_like(s).with_context(|| format!("{what}: expected a duration such as 1d or 10s"))
 }
 
-/// Durations are checked again by the engine; this only catches obvious typos.
 fn humantime_like(s: &str) -> Result<()> {
     let digits = s.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     ensure!(
@@ -105,7 +103,6 @@ fn plc_point(spec: &str, n: usize) -> Result<Value> {
     Ok(json!({"id": id, "name": id, "address": address, "type": ty, "scan": "fast"}))
 }
 
-/// Build the soak configuration document.
 pub fn document(a: &SoakArgs) -> Result<Value> {
     period(&a.retention, "--retention")?;
     if let Some(p) = &a.store_every {
@@ -163,7 +160,7 @@ pub fn document(a: &SoakArgs) -> Result<Value> {
         .map(|d| {
             let points: Vec<Value> = (0..POINTS_PER_DEVICE)
                 .map(|p| {
-                    // Periods 10..109 s, shapes rotate so values differ per point.
+
                     let shape = ["sine", "triangle", "sawtooth", "square"][(p % 4) as usize];
                     json!({
                         "id": format!("sim{d:02}_s{p}"),
@@ -172,8 +169,8 @@ pub fn document(a: &SoakArgs) -> Result<Value> {
                         "type": "float",
                         "scan": "fast",
                         "storage": storage,
-                        // sim01 runs through a Wasm operator so the hour-30
-                        // `processor reload` disturbance swaps a live module.
+
+
                         "pipeline": if d == 1 { json!([{"use": "scale", "k": 1, "b": 0}]) } else { json!([]) },
                     })
                 })
@@ -243,7 +240,6 @@ pub fn document(a: &SoakArgs) -> Result<Value> {
     }))
 }
 
-/// Write the generated configuration to `a.out`.
 pub fn write(a: &SoakArgs) -> Result<()> {
     let doc = document(a)?;
     let header = format!(
@@ -281,9 +277,6 @@ mod tests {
         }
     }
 
-    /// Accepts every plugin and address, so only the engine-side rules
-    /// (unique ids, references, scan groups) are checked; drivers check
-    /// addresses during `octavia config validate` on the gateway.
     struct AnyPlugin;
     impl octavia_config::PluginCatalog for AnyPlugin {
         fn params_schema(&self, _id: &str, _req: &semver::VersionReq) -> Option<Value> {

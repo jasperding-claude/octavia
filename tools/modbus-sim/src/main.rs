@@ -1,20 +1,3 @@
-//! Modbus TCP device simulator for the phase 1 soak test.
-//!
-//! Starts `--devices N` simulated devices on consecutive TCP ports from
-//! `--base-port`, listening on `--bind` so that the engine on the gateway can
-//! reach them over the network. Each device exposes `--points P` float32 values
-//! (big-endian word order) as holding registers and input registers starting at
-//! address 0, i.e. `2 * P` registers; Modbus address `40001 + 2k` is point `k`.
-//! Values are slow sine waves plus a little noise, so every read sees fresh data.
-//!
-//! Fault injection: `--fault-device D --fault-every S --fault-for F` makes
-//! device D answer every request with exception 4 (server device failure) for
-//! F seconds out of every S seconds. Faults start at process start, so the
-//! faulty windows are `[k*S, k*S+F)` seconds after the "started" line.
-//!
-//! Derived from `poc/tools/modbus-sim`; that copy stays unchanged as the PoC
-//! reference.
-
 use std::{
     future,
     net::{IpAddr, SocketAddr},
@@ -36,26 +19,35 @@ use tokio_modbus::{
     about = "Modbus TCP device simulator for the Octavia soak test"
 )]
 struct Args {
-    /// Address to listen on; use 0.0.0.0 to accept connections from the gateway.
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(
+        help = "Address to listen on; use 0.0.0.0 to accept connections from the gateway",
+        long,
+        default_value = "127.0.0.1"
+    )]
     bind: IpAddr,
-    /// First TCP port; device i listens on base_port + i.
-    #[arg(long, default_value_t = 15020)]
+    #[arg(
+        help = "First TCP port; device i listens on base_port + i",
+        long,
+        default_value_t = 15020
+    )]
     base_port: u16,
-    /// Number of simulated devices.
-    #[arg(long, default_value_t = 8)]
+    #[arg(help = "Number of simulated devices", long, default_value_t = 8)]
     devices: u16,
-    /// float32 points per device (2 registers each, at most 32767).
-    #[arg(long, default_value_t = 1000)]
+    #[arg(
+        help = "float32 points per device (2 registers each, at most 32767)",
+        long,
+        default_value_t = 1000
+    )]
     points: u32,
-    /// Index of the device that fails periodically.
-    #[arg(long)]
+    #[arg(help = "Index of the device that fails periodically", long)]
     fault_device: Option<u16>,
-    /// Fault period in seconds.
-    #[arg(long, default_value_t = 60)]
+    #[arg(help = "Fault period in seconds", long, default_value_t = 60)]
     fault_every: u64,
-    /// Fault duration in seconds within each period.
-    #[arg(long, default_value_t = 5)]
+    #[arg(
+        help = "Fault duration in seconds within each period",
+        long,
+        default_value_t = 5
+    )]
     fault_for: u64,
 }
 
@@ -63,7 +55,7 @@ struct Device {
     index: u32,
     points: u32,
     started: Instant,
-    /// (every, for) in seconds.
+
     fault: Option<(u64, u64)>,
 }
 

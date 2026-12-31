@@ -135,7 +135,6 @@ async fn measure(bin: PathBuf, points: usize, warmup: u64, settle: u64) -> (u64,
         .await;
         assert_eq!(result["version"], base + 1);
     };
-    // The built-in empty configuration is version 1.
     apply(1).await;
     sleep(Duration::from_secs(warmup)).await;
     let baseline = rss(pid).await;
@@ -144,7 +143,6 @@ async fn measure(bin: PathBuf, points: usize, warmup: u64, settle: u64) -> (u64,
         apply(base).await;
     }
     println!("engine after-applies RSS = {} bytes", rss(pid).await);
-    // The CLI maps status to node.health.
     let mut health = Value::Null;
     for _ in 0..60 {
         health = cli(&bin, dir, &url, &["status"]).await;

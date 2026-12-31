@@ -52,8 +52,6 @@ class _ConfigEditorState extends State<ConfigEditor> {
     setState(() => selected = index);
     final offset = issues[index].offset;
     final line = issues[index].line;
-    // The field expands to its full height inside the numbered pane.
-    // Reveal the error after the diagnostics panel changes the viewport.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroll.hasClients) return;
       final height =
@@ -88,7 +86,6 @@ class _ConfigEditorState extends State<ConfigEditor> {
           failure = l.invalidDoc;
         }
       } on ToolException catch (e) {
-        // parse_value errors are joined as "/pointer: message, /pointer: message".
         for (final message in e.message.split(RegExp(r', (?=/[^:]*: )'))) {
           final path = RegExp(r'^(/[^:]*): ').firstMatch(message)?.group(1);
           if (path == null) {

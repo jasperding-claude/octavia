@@ -143,7 +143,6 @@ async fn ac_m10_03_production_watchdog_stays_silent_across_restart() {
     write_config(root.path()).await;
     let notify_path = root.path().join("notify.sock");
     let receiver = UnixDatagram::bind(&notify_path).unwrap();
-    // Production unit setting: WatchdogSec=15 (notify every 3.75 s, stale after 3.75 s).
     let mut child = start(root.path(), &notify_path, Some(3), 15_000_000).await;
     assert!(notification(&receiver, b"READY=1", Duration::from_secs(10)).await);
     let ready = Instant::now();
@@ -162,7 +161,6 @@ async fn ac_m10_03_production_watchdog_stays_silent_across_restart() {
     child.kill().await.unwrap();
     eprintln!("WATCHDOG offsets from READY: {pulses:?}");
     assert!(pulses.iter().any(|&t| t < Duration::from_secs(3)));
-    // Allow one stale window plus one notification interval after the freeze.
     assert!(pulses
         .iter()
         .all(|&t| t < Duration::from_millis(3000 + 3750 + 3750)));

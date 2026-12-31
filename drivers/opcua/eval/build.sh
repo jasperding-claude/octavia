@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Linux only. Keep the native comparison out of the driver's dependency graph.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target="$PWD/target/opcua-eval"

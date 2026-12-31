@@ -36,8 +36,6 @@ class HttpMcpTransport implements McpTransport {
     String method, [
     Json? body,
   ]) async {
-    // The empty trust store routes even publicly issued leaves through
-    // the pin check, before any HTTP headers are written.
     FingerprintMismatchException? mismatch;
     client.badCertificateCallback = (cert, host, port) {
       final actual = sha256.convert(cert.der).toString();
@@ -182,9 +180,7 @@ class HttpMcpTransport implements McpTransport {
           _acquire(),
           'DELETE',
         ).then((r) => r.drain<void>()).timeout(const Duration(seconds: 1));
-      } on Exception {
-        // A disconnected engine may already have discarded this session.
-      }
+      } on Exception {}
     }
     reset();
   }

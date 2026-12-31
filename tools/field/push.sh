@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# 把现场测试脚本拷到网关（在你的电脑上、仓库目录里运行）。
-#   push.sh [--env 文件] [--package <本机上的安装包>] [--soak]
-# 拷贝 tools/field、tools/soak 和 field.env 到网关的 GATEWAY_DIR（默认 ~/octavia-field），网关上不需要仓库。
-#   --package  顺便把安装包拷过去，网关上的 OCTAVIA_PACKAGE 自动指向它
-#   --soak     先用 cargo xtask soak-config 按 field.env 生成浸泡配置 soak.yaml 和 soak-extra.yaml 一起拷过去
-# 这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
-usage() { sed -n '2,7p' "$0"; }
+usage() {
+  cat <<'EOF'
+把现场测试脚本拷到网关（在你的电脑上、仓库目录里运行）。
+  push.sh [--env 文件] [--package <本机上的安装包>] [--soak]
+拷贝 tools/field、tools/soak 和 field.env 到网关的 GATEWAY_DIR（默认 ~/octavia-field），网关上不需要仓库。
+  --package  顺便把安装包拷过去，网关上的 OCTAVIA_PACKAGE 自动指向它
+  --soak     先用 cargo xtask soak-config 按 field.env 生成浸泡配置 soak.yaml 和 soak-extra.yaml 一起拷过去
+这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_init push "$@"
 require_keys GATEWAY_SSH
 DEST="${GATEWAY_DIR:-octavia-field}"
-# 网关上的绝对路径（sudo 下 $HOME 会变成 /root，所以不用 ~）
 case "$DEST" in /*) ;; *) DEST="$(ssh "$GATEWAY_SSH" 'cd && pwd')/$DEST" || die "连不上网关 $GATEWAY_SSH" ;; esac
 REPO=$(cd "$FIELD_DIR/../.." && pwd)
 PACKAGE=""
@@ -25,10 +27,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# 网关上的目录结构：<GATEWAY_DIR>/*.sh、fieldtool.py、field.env，soak/ 下放 soak.sh、report.py 和浸泡配置
 STAGE="$FIELD_WORK/octavia-field"
 mkdir -p "$STAGE/soak"
-# 只拷脚本和配置，不拷本机的日志
 for f in "$FIELD_DIR"/*.sh "$FIELD_DIR"/*.py "$FIELD_DIR"/field.env.example "$FIELD_ENV"; do
   [ -f "$f" ] && cp "$f" "$STAGE/"
 done
@@ -39,7 +39,6 @@ git -C "$REPO" rev-parse --short HEAD >"$STAGE/VERSION" 2>/dev/null || echo unkn
 if [ -n "$PACKAGE" ]; then
   [ -f "$PACKAGE" ] || die "找不到安装包 $PACKAGE"
   cp "$PACKAGE" "$STAGE/"
-  # 网关上的配置指向拷过去的安装包
   echo "OCTAVIA_PACKAGE=$DEST/$(basename "$PACKAGE")" >>"$STAGE/field.env"
   note "安装包也会拷过去：$(basename "$PACKAGE")"
 fi

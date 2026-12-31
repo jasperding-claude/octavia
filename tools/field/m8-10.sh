@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# M8-10 真实 Modbus TCP PLC 与 OPC UA 服务器（现场手册 6.2 节）。在网关上运行。
-#   m8-10.sh [--env 文件] [--keep-config] [--only plc|opcua]
-# field.env 里填了 PLC_HOST 就测 PLC，填了 OPCUA_ENDPOINT 就测 OPC UA，两个同时跑 M8_DURATION（默认 1 小时）。
-# 抽查：PLC 由脚本用独立的 Modbus TCP 读取同一个寄存器自动对比；OPC UA 在 FIELD_PIP=1 时用 asyncua
-# 独立读取，否则请你输入 UaExpert 等客户端里看到的数值。使用加密时，服务器证书的指纹会显示出来请你确认，
-# 引擎客户端证书的位置和指纹也会显示，请在服务器上信任它。结束时回滚到测试前的配置。
-usage() { sed -n '2,8p' "$0"; }
+usage() {
+  cat <<'EOF'
+M8-10 真实 Modbus TCP PLC 与 OPC UA 服务器（现场手册 6.2 节）。在网关上运行。
+  m8-10.sh [--env 文件] [--keep-config] [--only plc|opcua]
+field.env 里填了 PLC_HOST 就测 PLC，填了 OPCUA_ENDPOINT 就测 OPC UA，两个同时跑 M8_DURATION（默认 1 小时）。
+抽查：PLC 由脚本用独立的 Modbus TCP 读取同一个寄存器自动对比；OPC UA 在 FIELD_PIP=1 时用 asyncua
+独立读取，否则请你输入 UaExpert 等客户端里看到的数值。使用加密时，服务器证书的指纹会显示出来请你确认，
+引擎客户端证书的位置和指纹也会显示，请在服务器上信任它。结束时回滚到测试前的配置。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 # shellcheck source=m8lib.sh
@@ -33,7 +36,6 @@ if [ -n "${OPCUA_ENDPOINT:-}" ] && [ "$ONLY" != plc ]; then
   require_keys OPCUA_POINTS
   kinds="$kinds opcua"
   if [ "${FIELD_PIP:-0}" = 1 ]; then
-    # 临时虚拟环境，测试结束删除
     if step "install asyncua into a temporary venv" bash -c "python3 -m venv '$FIELD_WORK/venv' && '$FIELD_WORK/venv/bin/pip' install -q asyncua"; then
       M8_ASYNCUA="$FIELD_WORK/venv/bin/python3"
     else
