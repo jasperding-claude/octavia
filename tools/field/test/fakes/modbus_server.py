@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Fake Modbus TCP server for the M8-10 self-test: serves fixed holding/input registers.
-
-Usage: modbus_server.py <port-file>   (binds a free port and writes it to <port-file>)
-Registers 0..9: 7, then float32 21.25 at offsets 2-3, zeros elsewhere.
-"""
 import socketserver
 import struct
 import sys

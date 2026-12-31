@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# 现场测试脚本的自测：用 test/fakes 下的假命令（systemctl、octavia、ssh、claude……）在临时目录里
-# 跑一遍每个脚本的主要路径，检查退出码、日志内容和清理结果。不碰真实系统，不需要 root 以外的权限。
-#   tools/field/selftest.sh            全部
-#   tools/field/selftest.sh m10-03     只跑名字里含 m10-03 的测试
-# 由本地 CI（tools/local-ci.sh）在 tools/field/ 有改动时运行。
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 FILTER="${1:-}"
@@ -20,7 +15,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 每个测试一个全新的环境
 fresh() {
   [ -f "$SANDBOX/state/pids" ] && xargs kill -9 <"$SANDBOX/state/pids" 2>/dev/null
   pkill -f "$SANDBOX/soak" 2>/dev/null
@@ -33,7 +27,6 @@ fresh() {
   export SOAK_CONFIG_DIR="$SANDBOX/soak-config"
   unset FIELD_LOG FAKE_OFFLINE FAKE_VALUES FAKE_FAILURES FAKE_REBOOT_KILLS_PARENT
   export PATH="$HERE/test/fakes:$ORIG_PATH"
-  # 假安装包：bin/octavia 转到假 octavia
   mkdir -p "$SANDBOX/pkg/octavia-0.1.0/bin" "$SANDBOX/pkg/octavia-0.1.0/plugins/octavia.processor.scale/0.1.0"
   printf '#!/bin/sh\nexec "%s/test/fakes/octavia" "$@"\n' "$HERE" >"$SANDBOX/pkg/octavia-0.1.0/bin/octavia"
   chmod +x "$SANDBOX/pkg/octavia-0.1.0/bin/octavia"
@@ -67,13 +60,10 @@ EOF
 
 latest_log() { ls -t "$SANDBOX"/logs/"$1"-*.log 2>/dev/null | head -n 1; }
 
-# t <名称> <函数>：运行一个测试函数，记录结果
 t() {
   case "$1" in *"$FILTER"*) ;; *) return 0 ;; esac
   fresh
   local out="$SANDBOX/../selftest-$1.out"
-  # 子 shell 必须单独成一条命令：放在 if 条件里或 || 左边时，bash 会忽略里面的 set -e，
-  # 断言失败也不会中止。外层没有 set -e，所以这里失败不会退出自测本身。
   local rc
   ( set -e; "$2" ) >"$out" 2>&1
   rc=$?
@@ -93,14 +83,13 @@ fail() { echo "assertion failed: $*" >&2; return 1; }
 has() { grep -q -- "$2" "$1" || fail "$1 does not contain: $2"; }
 hasnt() { ! grep -q -- "$2" "$1" || fail "$1 contains: $2"; }
 state() { python3 -c "import json,sys; s=json.load(open('$FAKE_STATE/state.json')); print(eval(sys.argv[1]))" "$1"; }
-run() { # run <脚本> <参数...>：返回脚本的退出码，不让 set -e 中断
+run() {
   local rc=0
   bash "$HERE/$1" "${@:2}" </dev/null >"$SANDBOX/run.out" 2>&1 || rc=$?
   return "$rc"
 }
 install_engine() { run install.sh --env "$ENV" || fail "install.sh failed: $(tail -n 20 "$SANDBOX/run.out")"; }
 
-# ---------------- 测试 ----------------
 
 test_missing_key() {
   sed -i 's/^OCTAVIA_PACKAGE=.*/OCTAVIA_PACKAGE=/' "$ENV"
@@ -136,7 +125,6 @@ test_m10_02_reboot_and_phase2() {
   [ "$(state 's.get("rebooted", 0)')" = 1 ] || fail "no reboot"
   local unit="$FIELD_SYSTEMD_DIR/octavia-field-m10-02.service"
   [ -f "$unit" ] || fail "after-boot unit missing"
-  # 模拟开机：按单元里的环境变量运行第二阶段
   local log
   log=$(sed -n 's/^Environment=FIELD_LOG=//p' "$unit")
   FIELD_LOG="$log" FIELD_ENV="$ENV" run m10-02.sh --phase2 || fail "phase 2 rc $?: $(tail -n 30 "$log")"
@@ -174,7 +162,6 @@ test_m10_03_interrupted_cleans_up() {
   local i=0
   while [ ! -e "$FIELD_SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf" ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i + 1)); done
   [ -e "$FIELD_SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf" ] || fail "override never written"
-  # 后台进程会忽略 SIGINT（bash 的规定），所以用 TERM；脚本对 INT 和 TERM 的处理相同
   kill -TERM "$(cat "$SANDBOX/pid")"
   wait
   [ ! -e "$FIELD_SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf" ] || fail "override left after Ctrl-C"
@@ -254,7 +241,6 @@ test_m10_05_soak_with_reboot() {
   run m10-05.sh start --env "$ENV" --yes || fail "start rc $?: $(tail -n 30 "$SANDBOX/run.out")"
   [ -f "$FIELD_SYSTEMD_DIR/octavia-soak-driver.service" ] || fail "driver unit missing"
   run m10-05.sh status --env "$ENV" && has "$SANDBOX/run.out" "\[待做\] 第 6 小时 kill-modbus"
-  # 后台服务：运行到计划重启时被「重启」打断，再像开机一样启动一次
   export FAKE_REBOOT_KILLS_PARENT=1
   FIELD_ENV="$ENV" run m10-05.sh run || true
   [ "$(state 's.get("rebooted", 0)')" = 1 ] || fail "no reboot: $(tail -n 30 "$SANDBOX/run.out")"
@@ -304,7 +290,6 @@ EOF
 }
 
 test_soak_report() {
-  # 先跑一次浸泡拿到数据包
   test_m10_05_soak_with_reboot
   mkdir -p "$SANDBOX/simrepo/tools/field/logs"
   echo 1798500000 >"$SANDBOX/simrepo/tools/field/logs/sim-start.txt"
@@ -328,7 +313,6 @@ test_package() {
   has "$log" "\[PASS\] 安装包已生成"
   has "$ENV" "^OCTAVIA_PACKAGE=$FIELD_REPO/target/package/octavia-0.1.0-x86_64-unknown-linux-musl.tar.gz$"
   has "$log" "RESULT: PASS"
-  # 自动选择：本机 glibc 决定 gnu 还是 musl，两种都可以，但必须写进 field.env
   run package.sh --env "$ENV" || fail "auto target rc $?"
   grep -qE "^OCTAVIA_PACKAGE=$FIELD_REPO/target/package/octavia-0.1.0-x86_64-unknown-linux-(gnu|musl).tar.gz$" "$ENV" || fail "auto target not written"
   [ "$(grep -c '^OCTAVIA_PACKAGE=' "$ENV")" = 1 ] || fail "OCTAVIA_PACKAGE duplicated"
@@ -348,7 +332,6 @@ test_push() {
 test_verify_run_and_clean() {
   bash "$HERE/verify.sh" list | grep -q "m10-05" || fail "list"
   FIELD_ENV="$ENV" bash "$HERE/verify.sh" install --env "$ENV" >"$SANDBOX/run.out" 2>&1 || fail "verify install: $(tail -n 20 "$SANDBOX/run.out")"
-  # 造一些被打断后留下的东西
   mkdir -p "$TMPDIR/octavia-field-m8-04.abc" "$FIELD_SYSTEMD_DIR/octavia.service.d" "$FIELD_STATE_ROOT/m10-02" "$SANDBOX/soak"
   : >"$FIELD_SYSTEMD_DIR/octavia.service.d/zz-field-stall.conf"
   : >"$FIELD_SYSTEMD_DIR/octavia-field-m10-02.service"
@@ -362,7 +345,6 @@ test_verify_run_and_clean() {
   [ ! -e "$FIELD_MOSQUITTO_CONF_DIR/octavia-soak.conf" ] || fail "mosquitto conf left"
   [ "$(state 's.get("nft_table", False)')" = False ] || fail "firewall left"
   [ "$(state 's["tokens"]["octavia-field-999"]["revoked"]')" = True ] || fail "test token not revoked"
-  # 没有 --force：等待重启后继续的状态保留
   [ -e "$FIELD_STATE_ROOT/m10-02" ] || fail "pending state removed without --force"
   FIELD_ENV="$ENV" bash "$HERE/verify.sh" clean --force >"$SANDBOX/run.out" 2>&1
   [ ! -e "$FIELD_STATE_ROOT" ] || fail "state left after --force"

@@ -182,7 +182,6 @@ class McpClient implements ToolCaller {
       );
     }
     if (!response.containsKey('structuredContent')) {
-      // rmcp emits non-object values (including arrays) as JSON text.
       if (response['content'] case [{'type': 'text', 'text': String text}]) {
         try {
           return jsonDecode(text);

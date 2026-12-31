@@ -45,7 +45,6 @@ pub fn driver_info(id: &str, version: &str) -> DriverInfo {
 
 pub async fn connect_channel(path: impl AsRef<Path>) -> Result<Channel, tonic::transport::Error> {
     let path = path.as_ref().to_owned();
-    // HTTP/2 requires an authority. The connector only opens local IPC.
     Endpoint::from_static("http://localhost")
         .connect_with_connector(tower::service_fn(move |_| {
             let path = path.clone();

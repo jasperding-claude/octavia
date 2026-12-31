@@ -1,6 +1,3 @@
-//! One supervisor per resolved driver version across channels, one session per device.
-//! Set device params.mode to "subscribe" for push delivery per scan period.
-//! Pass validated documents and their corresponding config plans.
 mod alarm;
 mod events;
 pub mod pipeline;
@@ -239,8 +236,6 @@ async fn apply_data_dirs(
 }
 
 impl Core {
-    /// Returns whether every active core subsystem has made progress recently.
-    /// A subsystem that is not configured is omitted from the check.
     pub fn liveness(&self, stale_after: Duration) -> bool {
         if self.devices.values().any(|d| {
             let state = d.stats.lock().state;
@@ -370,8 +365,6 @@ impl Core {
         if let Some(mut d) = self.devices.remove(id) {
             d.task.abort();
             let _ = (&mut d.task).await;
-            // Dropping the supervisor aborts its JoinSet asynchronously. Wait for
-            // every scan to finish publishing before removing storage policies.
             d.groups.closed().await;
             if let Some(ch) = d.host.channel() {
                 let _ = timeout(
@@ -420,7 +413,6 @@ impl Core {
         {
             return Err(Error::Period);
         }
-        // A resolved plugin version shares one process across all devices.
         let mut drivers = HashMap::new();
         let mut keys = HashMap::new();
         for c in doc.channels.iter().filter(|c| !c.devices.is_empty()) {
@@ -506,7 +498,6 @@ impl Core {
                     let h = if let Some(h) = self.handle(&p.id) {
                         h
                     } else {
-                        // Never recycle a handle, even if the engine recreates Core.
                         static LAST_HANDLE: AtomicU32 = AtomicU32::new(0);
                         LAST_HANDLE
                             .fetch_update(Relaxed, Relaxed, |v| v.checked_add(1))

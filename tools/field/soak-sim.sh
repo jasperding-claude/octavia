@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# 浸泡用的仿真机和 MQTT 服务器（现场手册 7.2 节）。在仿真机上、仓库目录里运行。
-#   soak-sim.sh start [--env 文件] [--mqtt-only|--sim-only]
-#   soak-sim.sh status
-#   soak-sim.sh stop        停止仿真器和 MQTT 记录、删除为浸泡加的 Mosquitto 配置
-# start：构建并启动 modbus-sim（8 台设备，第 7 台周期性故障），用 systemd 托管，退出登录也不停；
-# 如果 MQTT 服务器也在这台机器上（默认），配置 Mosquitto 允许局域网连接，并开始记录 sim00 的消息。
-# MQTT 服务器在另一台机器上时，那台机器只运行 start --mqtt-only，这台运行 start --sim-only。
-# 仿真器启动时间和 MQTT 记录写在 logs/ 下，soak-report.sh 会来取。浸泡期间不要停仿真器。
-usage() { sed -n '2,9p' "$0"; }
+usage() {
+  cat <<'EOF'
+浸泡用的仿真机和 MQTT 服务器（现场手册 7.2 节）。在仿真机上、仓库目录里运行。
+  soak-sim.sh start [--env 文件] [--mqtt-only|--sim-only]
+  soak-sim.sh status
+  soak-sim.sh stop        停止仿真器和 MQTT 记录、删除为浸泡加的 Mosquitto 配置
+start：构建并启动 modbus-sim（8 台设备，第 7 台周期性故障），用 systemd 托管，退出登录也不停；
+如果 MQTT 服务器也在这台机器上（默认），配置 Mosquitto 允许局域网连接，并开始记录 sim00 的消息。
+MQTT 服务器在另一台机器上时，那台机器只运行 start --mqtt-only，这台运行 start --sim-only。
+仿真器启动时间和 MQTT 记录写在 logs/ 下，soak-report.sh 会来取。浸泡期间不要停仿真器。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_parse_args "$@"

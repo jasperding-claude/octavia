@@ -37,8 +37,6 @@ class TrendData extends ChangeNotifier {
     end = to;
     for (final row in rows) {
       final values = series[row.point]!;
-      // Put the extrema at the bucket's last timestamp. Their original
-      // timestamps aren't available in the aggregate response.
       for (final v in [row.min, row.max, row.avg, row.value]) {
         final y = _number(v);
         if (y != null) values.add((ts: row.ts, y: y));
@@ -77,7 +75,6 @@ class TrendData extends ChangeNotifier {
   }
 
   void backfill(List<HistoryRow> rows) {
-    // Keep deltas received while history.query was in flight.
     final merged = {for (final id in series.keys) id: <int, double>{}};
     for (final row in rows) {
       final y = _number(row.value);
@@ -307,8 +304,6 @@ class TrendPainter extends CustomPainter {
     }
 
     final from = data.left, to = data.right;
-    // Aggregate once in screen space. Limit each series to two vertices
-    // per pixel while keeping local extrema in their original time order.
     final traces = <List<Datum>>[];
     var low = double.infinity, high = double.negativeInfinity;
     for (final series in data.series.values) {
@@ -363,7 +358,7 @@ class TrendPainter extends CustomPainter {
       final paint = Paint()
         ..color = trendColors[i]
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0; // Device-pixel hairline, even for dense curves.
+        ..strokeWidth = 0;
       for (final (j, v) in trace.indexed) {
         final x = (v.ts - from) * w / (to - from);
         final y = high == low

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# 安装引擎为 systemd 服务并检查（现场手册第 2 节，M10-02 的前半部分）。在网关上运行。
-#   install.sh [--env 文件] [--clean]
-#   --clean  先卸载并删除已有安装和数据（service uninstall --purge），浸泡前用
-usage() { sed -n '2,4p' "$0"; }
+usage() {
+  cat <<'EOF'
+安装引擎为 systemd 服务并检查（现场手册第 2 节，M10-02 的前半部分）。在网关上运行。
+  install.sh [--env 文件] [--clean]
+  --clean  先卸载并删除已有安装和数据（service uninstall --purge），浸泡前用
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_parse_args "$@"

@@ -1,6 +1,3 @@
-//! One writer orders samples, timer expirations, config changes and user actions.
-//! Bad samples hold the last flags. Pending deadlines continue to run.
-//! Shelved transitions remain in the audit stream with notify=false.
 use super::*;
 use octavia_config::{AlarmLevel, AlarmSeverity};
 use serde::{Deserialize, Serialize};
@@ -18,24 +15,15 @@ pub enum AlarmState {
     Cleared,
 }
 
-/// alarms.json is an array of non-normal or shelved conditions.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AlarmView {
-    /// Stable key, configured point id followed by /LL, /L, /H or /HH.
     pub id: String,
-    /// Current lifecycle phase. Normal is retained only while shelved.
     pub state: AlarmState,
-    /// Entry time of this phase in Unix milliseconds, >= 0.
     pub since: i64,
-    /// Nonempty actor name while Acknowledged, otherwise absent.
     pub acked_by: Option<String>,
-    /// Acknowledgement time in Unix milliseconds >= 0, absent unless acknowledged.
     pub acked_at: Option<i64>,
-    /// Automatic release deadline in Unix milliseconds >= 0, absent when unshelved.
     pub shelved_until: Option<i64>,
-    /// Nonempty name of shelving actor, absent when unshelved.
     pub shelved_by: Option<String>,
-    /// Last finite reading in engineering units, absent if unavailable.
     pub value: Option<f64>,
 }
 #[derive(Clone, Debug, thiserror::Error)]
@@ -264,7 +252,6 @@ impl Worker {
         Ok(())
     }
     pub async fn process(&self, bus: &Events, samples: &[Sample]) {
-        // Evaluate alarm-only decisions in the same queue as user actions and timers.
         let ordered = {
             let mut hub = bus.storage();
             if hub.needs_alarm && !hub.outputs.is_empty() {
@@ -290,8 +277,6 @@ impl Worker {
         if batch.is_empty() {
             return;
         }
-        // Serialize overflow with the consumer's queue snapshot. New samples
-        // must never overtake an older pending value for the same handle.
         let mut pending = self.inbox.pending.lock();
         let batch = if pending.is_empty() {
             match self.tx.try_send((Command::Samples(batch), None)) {
@@ -324,7 +309,6 @@ impl Core {
             .request(Command::User(id.into(), Action::Ack, actor.into()))
             .await
     }
-    /// until is an absolute deadline in Unix milliseconds.
     pub async fn shelve(&self, id: &str, until: i64, actor: &str) -> Result<(), AlarmError> {
         self.alarms
             .request(Command::User(
@@ -446,8 +430,6 @@ async fn run(
         let mut replies = vec![];
         let mut stop = false;
         let mut commands = vec![(cmd, reply)];
-        // A full queue already wakes the receiver. Snapshot its length
-        // with overflow so newer batches cannot overtake pending values.
         let (queued, pending) = {
             let mut pending = inbox.pending.lock();
             (rx.len(), std::mem::take(&mut *pending))
@@ -799,7 +781,6 @@ mod tests {
             source_ts: 0,
             server_ts: 0,
         };
-        // No yield on this single-thread runtime until the queue overflows.
         for _ in 0..=CAPACITY {
             worker.samples(std::slice::from_ref(&sample));
         }

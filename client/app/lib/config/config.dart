@@ -75,7 +75,6 @@ class _ConfigViewState extends ConsumerState<ConfigView> {
             content: diff,
           ) &&
           mounted) {
-        // Rollback has no baseVersion argument. Recheck before sending.
         if ((await widget.client.configGet()).version != start) {
           if (!mounted) return;
           refresh();

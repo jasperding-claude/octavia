@@ -1,2 +1,1 @@
-# 让 shellcheck 在任何目录下运行都能找到被 source 的 lib.sh、m8lib.sh
 source-path=SCRIPTDIR

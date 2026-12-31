@@ -212,8 +212,6 @@ class _HistoryPlotState extends State<HistoryPlot> {
                   if (s.connectionState != ConnectionState.done) {
                     return const Center(child: CircularProgressIndicator());
                   }
-                  // Commit once at the end of a pan or pinch, avoiding a
-                  // full server query for every pointer update.
                   double anchor = 0;
                   Window? pending;
                   return GestureDetector(

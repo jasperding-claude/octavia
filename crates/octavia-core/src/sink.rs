@@ -81,7 +81,6 @@ impl Hub {
             samples: vec![],
         });
         for (id, out) in &self.outputs {
-            // Avoid feeding queue overflow diagnostics back into the same full queue.
             let mut o = out.lock();
             if e.kind == EventKind::Buffer
                 && self.outputs.contains_key(&e.source)

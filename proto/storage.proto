@@ -13,49 +13,49 @@ service Storage {
 }
 
 message Batch {
-  uint64 sequence = 1; // Monotonically increasing batch number
-  repeated StoredSample samples = 2; // Measurements to persist
-  repeated octavia.common.v1.Event events = 3; // Events to persist
+  uint64 sequence = 1;
+  repeated StoredSample samples = 2;
+  repeated octavia.common.v1.Event events = 3;
 }
 
 message StoredSample {
-  string point_id = 1; // Permanent point identity
-  octavia.common.v1.Sample sample = 2; // Measurement
+  string point_id = 1;
+  octavia.common.v1.Sample sample = 2;
 }
 
 message Ack {
-  uint64 persisted_sequence = 1; // Highest contiguous durably persisted sequence
+  uint64 persisted_sequence = 1;
 }
 
 message QueryRequest {
-  repeated string point_ids = 1; // Permanent point identities
-  int64 start_ms = 2; // Inclusive Unix milliseconds
-  int64 end_ms = 3; // Exclusive Unix milliseconds
-  optional uint32 buckets = 4; // Desired bucket count per point, absent for raw rows
+  repeated string point_ids = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  optional uint32 buckets = 4;
 }
 
 message QueryReply {
-  repeated Row rows = 1; // Raw samples or nonempty buckets
+  repeated Row rows = 1;
 }
 
 message Row {
-  string point_id = 1; // Permanent point identity
-  octavia.common.v1.Sample last = 2; // Raw sample or last sample in bucket
-  optional int64 bucket_start_ms = 3; // Inclusive bucket boundary in Unix milliseconds
-  optional double min = 4; // Numeric bucket minimum
-  optional double max = 5; // Numeric bucket maximum
-  optional double avg = 6; // Numeric bucket mean
+  string point_id = 1;
+  octavia.common.v1.Sample last = 2;
+  optional int64 bucket_start_ms = 3;
+  optional double min = 4;
+  optional double max = 5;
+  optional double avg = 6;
 }
 
 message EventQuery {
-  int64 start_ms = 1; // Inclusive Unix milliseconds
-  int64 end_ms = 2; // Exclusive Unix milliseconds
+  int64 start_ms = 1;
+  int64 end_ms = 2;
 }
 
 message Events {
-  repeated octavia.common.v1.Event events = 1; // Matching events
+  repeated octavia.common.v1.Event events = 1;
 }
 
 message Retention {
-  int64 before_ms = 1; // Delete records older than this Unix timestamp in milliseconds
+  int64 before_ms = 1;
 }

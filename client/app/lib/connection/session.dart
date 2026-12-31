@@ -142,7 +142,6 @@ class _Session {
       _ => Status.offline,
     };
     output.add(Snapshot(status));
-    // C1 retries lost streams itself, but closes on initial connect failure.
     if (status == Status.offline) {
       retry = Timer(const Duration(seconds: 2), start);
     }

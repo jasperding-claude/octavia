@@ -1,5 +1,3 @@
-//! Synchronous package inspection and asynchronous sidecar supervision.
-//! Run scan and signing on a blocking worker when calling from Tokio.
 mod package;
 mod supervisor;
 pub use package::*;

@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Fake MCP streamable-HTTP endpoint for the M7-08 self-test (stands in for the SSH tunnel).
-
-Tokens and roles come from the fake octavia state ($FAKE_STATE/state.json).
-"""
 import json
 import os
 import sys

@@ -108,7 +108,6 @@ class Servers extends AsyncNotifier<List<Server>> {
     return [for (final item in list) Server.fromJson(item)];
   }
 
-  // Simultaneous handshakes can update different pins during a user edit.
   Future<void> _change(Future<void> Function(List<Server>) action) {
     final result = _pending.then((_) => action(state.requireValue));
     _pending = result.catchError((Object _) {});

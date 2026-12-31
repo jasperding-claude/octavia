@@ -18,7 +18,6 @@ impl Guest for Hungry {
         Ok(())
     }
 }
-// SAFETY: wit-bindgen owns the component ABI and emits the only exports for this world.
 #[allow(unsafe_code)]
 mod abi {
     use super::*;

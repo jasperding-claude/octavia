@@ -14,8 +14,6 @@ String _field(Object? value) {
   return '"${value.replaceAll('"', '""')}"';
 }
 
-// No offset or cursor in history.query. Page by point and half-open time
-// windows so identical timestamps are never split across requests.
 Stream<String> rawCsv(
   ToolCaller client,
   List<String> ids,

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# M10-02 服务安装与自启（现场手册第 3 节）。在网关上运行，先用 install.sh 装好。
-#   m10-02.sh [--env 文件] [--yes-reboot]
-# 第一阶段：强杀引擎进程，确认 systemd 自动拉起；记录配置历史；然后重启网关。
-# 第二阶段：开机后由一次性 systemd 单元自动运行，确认没人操作时服务已在运行、配置历史没丢，
-#           结果接着写进同一个日志。重启需要 --yes-reboot 或在终端确认。
-usage() { sed -n '2,6p' "$0"; }
+usage() {
+  cat <<'EOF'
+M10-02 服务安装与自启（现场手册第 3 节）。在网关上运行，先用 install.sh 装好。
+  m10-02.sh [--env 文件] [--yes-reboot]
+第一阶段：强杀引擎进程，确认 systemd 自动拉起；记录配置历史；然后重启网关。
+第二阶段：开机后由一次性 systemd 单元自动运行，确认没人操作时服务已在运行、配置历史没丢，
+          结果接着写进同一个日志。重启需要 --yes-reboot 或在终端确认。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_parse_args "$@"
 need_root "$@"
 field_init m10-02 "$@"
-# 跨重启的状态（第一阶段的判定、重启前的配置历史），第二阶段结束时删除
 STATE="$(state_dir m10-02)/m10-02"
 
 phase1() {
@@ -67,7 +69,6 @@ phase1() {
 phase2() {
   local i=0 name
   unschedule_after_boot m10-02
-  # 恢复第一阶段的判定结果，一起汇总
   if [ -f "$STATE.results" ]; then
     while IFS= read -r name; do
       CHECK_NAMES+=("$name")

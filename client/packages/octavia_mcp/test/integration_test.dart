@@ -18,7 +18,7 @@ void main() {
         token.cancel();
         await expectLater(pending, throwsA(isA<CancelledException>()));
         final tools = await c.listTools();
-        expect(tools, hasLength(26)); // sidecar.kill is dev-mode only.
+        expect(tools, hasLength(26));
         expect(await c.listResources(), isNotEmpty);
         expect((await c.readResource(live)).single['text'], contains('wave'));
         await expectLater(

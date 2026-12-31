@@ -164,8 +164,6 @@ class _MonitorState extends State<Monitor> {
   void didUpdateWidget(Monitor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.offline && !widget.offline) {
-      // C1 replays the subscription. Refresh metadata and values that
-      // could have changed while the device was disconnected.
       catalog = loadCatalog(widget.client);
       if (device != null) feed = subscription.select(device);
     }

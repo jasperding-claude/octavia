@@ -140,7 +140,6 @@ mod tests {
                 .into_inner()
                 .healthy
         );
-        // OPC UA exercises the remaining RPCs against a real server in g5_opcua_sessions.
         if ID == "octavia.driver.opcua" {
             return;
         }

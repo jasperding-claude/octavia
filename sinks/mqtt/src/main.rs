@@ -256,8 +256,6 @@ impl Worker {
         Ok(())
     }
 }
-// Only one outstanding PUBLISH per connection. Rebuild the event loop on
-// failure so rumqttc's retry list cannot race replay from disk.
 fn send(
     client: &Client,
     conn: &mut Connection,

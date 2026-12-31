@@ -89,7 +89,6 @@ fn timestamp(v: &Json) -> Option<i64> {
         )
     })
 }
-// Match whole UTF-8 levels. Wildcards at the root exclude reserved $ topics.
 fn topic_matches(topic: &str, filter: &str) -> bool {
     if topic.starts_with('$') && !filter.starts_with('$') {
         return false;

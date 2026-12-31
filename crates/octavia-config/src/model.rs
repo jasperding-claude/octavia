@@ -96,7 +96,6 @@ pub struct Device {
     pub id: String,
     #[serde(default)]
     pub params: Params,
-    /// Inline driver settings such as unitId retain their original location.
     #[serde(flatten)]
     pub extra: Params,
     pub scan_groups: BTreeMap<String, Period>,
@@ -177,7 +176,6 @@ struct Generator {
     #[serde(default)]
     priority: Priority,
 }
-/// Both the numeric suffix and decimal address advance by step.
 fn expand<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
     use serde::de::Error;
     let mut points = Vec::new();
@@ -270,8 +268,6 @@ pub struct AlarmLevel {
     pub message: Option<String>,
 }
 impl Step {
-    /// Parse core settings separately from operator thresholds. Per-level keys
-    /// (e.g. delayHh, severityHh) override delay and the severity map.
     pub fn alarm_levels(&self) -> Result<Vec<AlarmLevel>, serde_json::Error> {
         let mut levels = vec![];
         if !matches!(
@@ -407,7 +403,6 @@ impl std::ops::DerefMut for Engine {
     }
 }
 
-/// Default disk budget 1 GiB per instance, 64 MiB segments, spill after 2 seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Buffer {

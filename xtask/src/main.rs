@@ -56,11 +56,11 @@ enum CommandKind {
     Smoke {
         archive: PathBuf,
     },
-    /// Exercise volume persistence by recreating a running Docker container.
+    #[command(about = "Exercise volume persistence by recreating a running Docker container")]
     DockerTest {
         image: String,
     },
-    /// Generate the phase 1 gate soak configuration (10 000 points).
+    #[command(about = "Generate the phase 1 gate soak configuration (10 000 points)")]
     SoakConfig(soak::SoakArgs),
 }
 fn main() -> Result<()> {
@@ -591,8 +591,7 @@ fn smoke(archive: &Path) -> Result<()> {
     let installed = plugins_json["installed"]
         .as_array()
         .context("plugin list has no installed array")?;
-    // Sidecar crate names map to manifest IDs with the octavia.driver/storage/sink
-    // namespaces. Read the manifests so this assertion follows the package input.
+
     let mut expected_ids = Vec::new();
     for entry in fs::read_dir(root.join("plugins"))? {
         let id_dir = entry?.path();

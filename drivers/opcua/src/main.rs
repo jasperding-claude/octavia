@@ -134,7 +134,6 @@ impl Device {
         let rejected = dir.join("rejected");
         let subscribe = c.mode.as_deref() == Some("subscribe");
         let mut client = tokio::task::spawn_blocking(move || {
-            // First use of a shared PKI directory must generate only one key pair.
             static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _lock = INIT.lock().unwrap_or_else(|e| e.into_inner());
             ClientBuilder::new()
@@ -171,8 +170,6 @@ impl Device {
         let routes = subscription.routes.clone();
         let (ready, connected) = oneshot::channel();
         let active = session.clone();
-        // Certificate validation in the library performs synchronous PKI file I/O.
-        // Poll its event stream on a dedicated thread and cancel on Device drop.
         let (shutdown, mut stopped) = oneshot::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -193,7 +190,6 @@ impl Device {
                                 if let Some(tx) = ready.take() {
                                     let _ = tx.send(Ok(()));
                                 } else {
-                                    // Kick the first Publish after a transfer or recreation.
                                     active.trigger_publish_now();
                                 }
                             }
@@ -236,7 +232,6 @@ impl Device {
             };
             return Err(error);
         }
-        // Server.ServerCapabilities.OperationLimits.MaxNodesPerRead
         let limit = device
             .session
             .read(

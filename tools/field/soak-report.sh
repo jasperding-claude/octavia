@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# 取回浸泡数据并生成报告（现场手册 7.4 节）。在你的电脑上、仓库目录里运行。
-#   soak-report.sh [--env 文件] [--tarball <已下载的包>]
-# 从网关取最新的 m10-05-*.tar.gz，从仿真机取 sim-start.txt，从 MQTT 服务器取 mqtt-sim00.log，
-# 运行 tools/soak/report.py，生成 logs/soak-report-<时间>.md。解压出来的临时数据用完即删，
-# 只留报告和数据包（两个都发给 Claude）。
-# 这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
-usage() { sed -n '2,7p' "$0"; }
+usage() {
+  cat <<'EOF'
+取回浸泡数据并生成报告（现场手册 7.4 节）。在你的电脑上、仓库目录里运行。
+  soak-report.sh [--env 文件] [--tarball <已下载的包>]
+从网关取最新的 m10-05-*.tar.gz，从仿真机取 sim-start.txt，从 MQTT 服务器取 mqtt-sim00.log，
+运行 tools/soak/report.py，生成 logs/soak-report-<时间>.md。解压出来的临时数据用完即删，
+只留报告和数据包（两个都发给 Claude）。
+这个脚本也要能在 macOS 自带的 bash 3.2 上运行。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_init soak-report "$@"
@@ -35,7 +38,7 @@ SOAK=$(find "$FIELD_WORK" -maxdepth 2 -name times.env -exec dirname {} \; | head
 start=$(sed -n 's/^start=//p' "$SOAK/times.env")
 end=$(sed -n 's/^end=//p' "$SOAK/times.env")
 
-fetch() { # fetch <ssh 目标> <远程文件> <本地文件>
+fetch() {
   [ -n "$1" ] || return 1
   scp "$1:$2" "$3"
 }

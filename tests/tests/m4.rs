@@ -179,7 +179,6 @@ async fn ac_m4_06_memory() {
     let mut f = Fixture::new().await;
     let root = f.root.path().to_owned();
     tokio::task::spawn_blocking(move || {
-        // Replace the scale binary before the first resolution, with no fallback.
         let path = install(&root, "scale", "hungry", "0.1.0");
         let mut guest = Module::load(path.join("scale.wasm"), Limits::default())
             .unwrap()

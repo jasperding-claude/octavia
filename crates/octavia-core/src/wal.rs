@@ -1,6 +1,3 @@
-//! One dedicated writer thread per instance serializes sequence allocation,
-//! append, replay and GC without blocking scan or RPC tasks. Only offsets
-//! remain resident after spill. Sync on roll, at one-second ticks and stop.
 use super::*;
 use octavia_config::Buffer;
 use octavia_sdk::proto::{
@@ -22,7 +19,6 @@ pub struct StorageStats {
     pub spilled_bytes: u64,
     pub segments: usize,
     pub cursor: u64,
-    /// Latest batch sequence issued or recovered, excluding unused reservations.
     pub last_sequence: u64,
     pub dropped_samples: u64,
     pub dropped_batches: u64,
@@ -210,8 +206,6 @@ impl Wal {
         })
     }
     fn reserve(&mut self) -> io::Result<()> {
-        // Reserve ahead of publication, including the memory-only fast path.
-        // An unclean restart skips any unused numbers in the reservation.
         if self.sequence >= self.reserved {
             self.reserved = self
                 .sequence
@@ -427,8 +421,6 @@ impl Wal {
                 }
                 Err(sync::RecvTimeoutError::Timeout) => (),
             }
-            // A capacity notice can itself displace a segment. Coalesce these
-            // notices with the next input during an outage to avoid a feedback loop.
             let notices_only = !online
                 && pending.batch.samples.is_empty()
                 && pending.batch.events.iter().all(|e| {
@@ -449,7 +441,6 @@ impl Wal {
                 {
                     self.spill(None)?;
                     self.sync()?;
-                    // Release unused numbers only after an orderly drain/spill.
                     atomic(
                         &self.sequences,
                         "high",
@@ -517,7 +508,6 @@ impl Writer {
             bus: bus.clone(),
             id: id.clone(),
         };
-        // Register before recovery, so corruption notices are persisted too.
         bus.storage().outputs.insert(id.clone(), writer.tx.clone());
         std::thread::Builder::new()
             .name(format!("wal-{id}"))

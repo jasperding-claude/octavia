@@ -142,7 +142,6 @@ async fn ac_m3_01_periods_full() {
     let secs = std::env::var("OCTAVIA_M3_01_SECONDS").map_or(600, |s| s.parse::<u64>().unwrap());
     let (c, _rx, _tmp) = start(periods_doc()).await;
     poll(|| c.stats()["d"].total.samples >= 3).await;
-    // Exclude initial reads and sample between 100 ms ticks.
     sleep(Duration::from_millis(40)).await;
     let baseline = c.stats();
     sleep(Duration::from_secs(secs)).await;
@@ -560,14 +559,12 @@ async fn ac_m10_03_scan_restart_requires_progress() {
         .unwrap()
     }
 
-    // A one-shot stall clears when the replacement task starts scanning.
     c.stall_scan_for_test("d", "a");
     poll(|| !c.liveness(stale)).await;
     restart(&mut rx).await;
     let samples = c.stats()["d"].total.samples;
     poll(|| c.stats()["d"].total.samples > samples && c.liveness(stale)).await;
 
-    // A persistent freeze survives replacement, including repeated retries.
     c.stall_scans_for_test();
     let first = restart(&mut rx).await;
     assert!(!c.liveness(stale));

@@ -28,8 +28,6 @@ class _EventsState extends State<Events> {
   late String kind = widget.alarmsOnly ? 'Alarm' : '';
   static const size = 30;
   int page = 0;
-  // The engine only supports a tail limit. Grow it against a fixed end
-  // time to preserve events sharing the same millisecond across pages.
   Future<List<EngineEvent>> query() => widget.client.eventsQuery(
     from: range.from,
     to: range.to,

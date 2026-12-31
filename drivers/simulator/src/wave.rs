@@ -8,7 +8,6 @@ pub fn seconds(s: &str) -> Result<f64> {
     ensure!(v >= 0. && v.is_finite(), "invalid time");
     Ok(v)
 }
-// SplitMix64 indexed by step, independent of request frequency and ordering.
 pub fn random(seed: u64, i: u64) -> f64 {
     let mut x = seed.wrapping_add(i.wrapping_add(1).wrapping_mul(0x9e3779b97f4a7c15));
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -89,8 +88,6 @@ fn term(s: &str, seed: u64) -> Result<Wave> {
                 let lo = num!("min", "-100");
                 let hi = num!("max", "100");
                 ensure!(lo <= hi, "bounds");
-                // Cache the last position. Rewind for a freeze or out-of-order read
-                // without retaining one value per second for the session lifetime.
                 let initial = 0f64.clamp(lo, hi);
                 let (mut index, mut value) = (0, initial);
                 Box::new(move |t| {

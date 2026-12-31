@@ -4,7 +4,7 @@ world processor {
   record sample { point: u32, ts: s64, value: f64, quality: u16 }
   record output { value: f64, quality: u16, keep: bool, %flags: u32 }
 
-  export describe: func() -> string;                        // 名称、版本、参数 JSON Schema
+  export describe: func() -> string;
   export configure: func(point: u32, params: string) -> result<_, string>;
   export process: func(batch: list<sample>) -> list<output>;
   export snapshot: func() -> list<u8>;

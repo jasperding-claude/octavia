@@ -38,9 +38,6 @@ struct Segment {
     offset: u64,
     sizes: VecDeque<u64>,
 }
-// A segment is one atomically published RPC batch. Its filename stores
-// the byte offset of the first unread record. Only live bytes count
-// towards capacity, and the last ACK unlinks the entire segment.
 pub struct Queue {
     _lock: File,
     dir: PathBuf,
@@ -169,7 +166,6 @@ impl Queue {
             },
         )))
     }
-    // Eviction may advance the head while a PUBACK is in flight.
     pub fn ack(&mut self, key: Cursor) -> Result<()> {
         let Some(s) = self.segments.front() else {
             return Ok(());

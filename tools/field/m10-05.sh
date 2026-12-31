@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# M10-05 72 小时浸泡（现场手册第 7 节）。在网关上运行。
-#   m10-05.sh start [--env 文件] [--yes]   清空重装、应用浸泡配置、开始记录，并安装自动执行扰动的后台服务
-#   m10-05.sh status                       进度、下一个扰动、最近一次记录、磁盘
-#   m10-05.sh mark <标记> <start|end|point> 手动打标记（SOAK_PLC_UNPLUG=manual 时插回网线后用）
-#   m10-05.sh abort                        停止浸泡：停后台服务和记录、删防火墙规则，保留数据
-#
-# 准备：仿真机和 MQTT 服务器先运行 soak-sim.sh；在电脑上运行 push.sh --soak 把脚本和浸泡配置
-# （soak.yaml、soak-extra.yaml）拷到网关。start 之后不用再操作：后台服务 octavia-soak-driver
-# 按现场手册 7.3 节的时间表在第 6、12、24、30、36、48、60 小时自动做扰动（SOAK_DURATION 小于 72h
-# 时按比例提前，用于演练），第 60 小时重启网关后自动继续，第 72 小时收集数据，打包成
-# logs/m10-05-<主机>-<时间>.tar.gz（发给 Claude 或用 soak-report.sh 出报告），然后删除原始记录目录。
-usage() { sed -n '2,13p' "$0"; }
+usage() {
+  cat <<'EOF'
+M10-05 72 小时浸泡（现场手册第 7 节）。在网关上运行。
+  m10-05.sh start [--env 文件] [--yes]   清空重装、应用浸泡配置、开始记录，并安装自动执行扰动的后台服务
+  m10-05.sh status                       进度、下一个扰动、最近一次记录、磁盘
+  m10-05.sh mark <标记> <start|end|point> 手动打标记（SOAK_PLC_UNPLUG=manual 时插回网线后用）
+  m10-05.sh abort                        停止浸泡：停后台服务和记录、删防火墙规则，保留数据
+
+准备：仿真机和 MQTT 服务器先运行 soak-sim.sh；在电脑上运行 push.sh --soak 把脚本和浸泡配置
+（soak.yaml、soak-extra.yaml）拷到网关。start 之后不用再操作：后台服务 octavia-soak-driver
+按现场手册 7.3 节的时间表在第 6、12、24、30、36、48、60 小时自动做扰动（SOAK_DURATION 小于 72h
+时按比例提前，用于演练），第 60 小时重启网关后自动继续，第 72 小时收集数据，打包成
+logs/m10-05-<主机>-<时间>.tar.gz（发给 Claude 或用 soak-report.sh 出报告），然后删除原始记录目录。
+EOF
+}
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 field_parse_args "$@"
@@ -21,12 +24,10 @@ CMD="${1:-}"
 STATE_DIR=$FIELD_STATE_ROOT/m10-05
 STATE="$STATE_DIR/state"
 UNIT=octavia-soak-driver
-# 浸泡记录目录以 field.env 的 SOAK_DIR 为准，所以在 load_env 之后再定（见文件末尾的 case）
 SOAK=/root/soak
 SOAKSH="$FIELD_DIR/../soak/soak.sh"
 [ -f "$SOAKSH" ] || SOAKSH="$FIELD_DIR/soak/soak.sh"
 
-# 扰动表：<第几小时> <名称>（现场手册 7.3 节）
 SCHEDULE="6 kill-modbus
 12 mqtt-stop
 24 config-apply-rollback
@@ -45,8 +46,7 @@ st_set() {
 done_event() { grep -qx "done=$1" "$STATE" 2>/dev/null; }
 mark() { bash "$SOAKSH" mark "$SOAK" "$@"; }
 
-# ---------- 防火墙（模拟 MQTT 中断、拔 PLC 网线；规则都带 octavia-field 标识，结束必删） ----------
-fw_block() { # fw_block <主机> <端口>
+fw_block() {
   if command -v nft >/dev/null; then
     nft list table inet octavia_field >/dev/null 2>&1 ||
       nft add table inet octavia_field '{ chain out { type filter hook output priority 0 ; } }'
@@ -69,7 +69,7 @@ fw_clear() {
   fi
 }
 
-scale_secs() { # 按 SOAK_DURATION / 72h 缩放，最短 60 秒
+scale_secs() {
   local s=$(($1 * $(st duration) / 259200))
   [ "$s" -lt 60 ] && s=60
   echo "$s"
@@ -92,7 +92,6 @@ start_monitor() {
 }
 stop_monitor() { pkill -f "soak.sh monitor $SOAK" 2>/dev/null || true; }
 
-# ---------- start ----------
 cmd_start() {
   local yes=0 a cfg start
   for a in "$@"; do case "$a" in --yes) yes=1 ;; *) die "未知参数：$a" ;; esac; done
@@ -109,7 +108,6 @@ cmd_start() {
   mkdir -p "$STATE_DIR" "$SOAK"
   st_set log "$FIELD_LOG"
   st_set duration "$(to_seconds "$SOAK_DURATION")"
-  # install.sh 的输出经由本脚本写进同一个日志，所以它自己的日志指向 /dev/null
   FIELD_NONINTERACTIVE=1 FIELD_LOG=/dev/null step "clean reinstall" bash "$FIELD_DIR/install.sh" --env "$FIELD_ENV" --clean ||
     die "重装失败"
   step "config validate" "$OCTAVIA" config validate -f "$cfg/soak.yaml" || die "浸泡配置校验没通过"
@@ -154,7 +152,6 @@ EOF
   field_finish
 }
 
-# ---------- 扰动 ----------
 ev_kill-modbus() {
   mark kill-modbus point
   pkill -9 -f plugins/octavia.driver.modbus/ && note "已强杀 Modbus sidecar"
@@ -234,7 +231,7 @@ ev_reboot() {
     stop_monitor
     sync
     reboot
-    sleep 600 # 等系统把本进程停掉
+    sleep 600
   else
     note "SOAK_REBOOT=0：只重启引擎服务（演练）"
     systemctl restart octavia
@@ -266,7 +263,6 @@ ev_end() {
   cp "$FIELD_LOG" "$SOAK/" 2>/dev/null || true
   tarball="$(dirname "$FIELD_LOG")/m10-05-$(hostname)-$(date -u -d "@$start" +%Y%m%d-%H%M%S).tar.gz"
   step "pack" tar -czf "$tarball" -C "$(dirname "$SOAK")" "$(basename "$SOAK")" && keep "$tarball"
-  # 原始记录目录已经打进包里，删掉
   [ -s "$tarball" ] && rm -rf "$SOAK"
   record PASS "浸泡完成并打包" "$tarball"
   systemctl disable "$UNIT" >/dev/null 2>&1 || true

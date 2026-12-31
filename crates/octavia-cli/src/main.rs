@@ -507,8 +507,6 @@ fn require_systemd(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// Integration tests probe a fixture before any privilege checks on every platform.
-// Even an existing fixture must never enable real systemctl or sc.exe operations.
 fn probe_service_for_test(dir: &Path) -> Result<()> {
     require_systemd(dir)?;
     bail!("service operations disabled by OCTAVIA_SERVICE_SYSTEMD_DIR")
@@ -545,7 +543,6 @@ fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Res
                 if !install_dir.is_absolute() {
                     bail!("install directory must be absolute")
                 }
-                // The user may not exist yet; that is the case handled here, not an error to print.
                 if !Command::new("id")
                     .args(["-u", "octavia"])
                     .stdout(std::process::Stdio::null())
@@ -581,8 +578,6 @@ fn service_command(action: &str, purge: bool, install_dir: Option<&Path>) -> Res
                     .args(["enable", "octavia"])
                     .status()?;
                 anyhow::ensure!(status.success(), "systemctl enable failed");
-                // Restart, not just start: on a reinstall the old engine keeps running the
-                // replaced binary and the old unit settings until it is restarted.
                 let status = Command::new("systemctl")
                     .args(["restart", "octavia"])
                     .status()?;
@@ -756,8 +751,6 @@ mod tests {
             assert!(u.contains("ExecStart=/usr/bin/octavia-engine run --data-dir /var/lib/octavia"));
             assert!(octavia_config::systemd_service_unit(Path::new("relative")).is_err());
         }
-        // An absolute path on the platform running the test ("/opt/octavia" has no
-        // drive letter, so Windows does not treat it as absolute).
         let (install, data) = if cfg!(windows) {
             (
                 Path::new(r"C:\Octavia"),

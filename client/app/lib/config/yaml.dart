@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:octavia_mcp/octavia_mcp.dart';
 import 'package:yaml/yaml.dart';
 
-// MCP transports JSON. Use block collections and JSON-quoted scalar strings
-// so values like "true", "01" and multiline plugin parameters round-trip.
 String configYaml(Json doc) {
   final out = StringBuffer();
   final plain = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_-]*$');
@@ -36,8 +34,6 @@ String configYaml(Json doc) {
   return out.toString().trimRight();
 }
 
-// Resolve the engine's JSON pointer to the closest existing YAML node.
-// Missing required properties point to their parent.
 YamlNode locate(YamlNode node, String pointer) {
   for (final part in pointer.split('/').skip(1)) {
     final key = part.replaceAll('~1', '/').replaceAll('~0', '~');

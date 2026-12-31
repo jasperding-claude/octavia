@@ -46,9 +46,10 @@ flutter test             # 纯 Dart 包用 dart test
 摘自 `docs/phase1-acceptance.md` 与 `docs/phase2-acceptance.md` 第 1 节，完整内容以那里为准：
 
 - 验收用例里标为「自动」的，每条都有测试，测试名包含用例编号（如 `ac_m6_03_short`）。
+- 代码里不写注释（2026-12-31 起，`tools/lint/no-comments.py` 在 CI 里检查）：用清楚的命名、小函数和常量表达意图。只保留程序要读的指令（shebang、`# shellcheck`、Dart 的 `// ignore:`、Rust 属性）和 G-6 要求的表与字段注释。
 - 除测试外不用 `unwrap()`；不引入未说明的 `unsafe`；不在 tokio 运行时上做阻塞调用（文件 I/O、SQLite、Wasm 调用放到 `spawn_blocking` 或专用线程）。
 - 每个 gRPC 方法、MCP 工具、命令行子命令都有单元测试，至少一次成功调用、一次错误输入（G-5）。
-- 每张数据库表和每个字段都有注释，说明用途、单位、取值范围，并有自动测试检查（G-6）。
+- 每张数据库表和每个字段都有注释，说明用途、单位、取值范围，并有自动测试检查（G-6）。这些是 `CREATE TABLE` 字符串里的 SQL 注释，属于数据，不受「不写注释」的限制。
 - 有前端时：widget / integration 测试，浏览器界面用 Playwright（G-7，阶段 2 起）。Dart 测试名与 Playwright 测试标题包含用例编号（如 `c2_03 server limit`）；客户端集成测试连接真实引擎，不用伪造的 MCP 服务端（G-8、G-9）；界面文案中英文两套，不写死在组件里（G-10）。
 - 长时间测试（几十分钟以上）标 `#[ignore]`，时长用环境变量控制，另写一个进默认测试的短版本；默认测试套件的总时长要保持在合理范围。
 - 跨进程的集成测试放在 `tests/` crate（`tests/tests/mN.rs`），单元测试放在各 crate 里。

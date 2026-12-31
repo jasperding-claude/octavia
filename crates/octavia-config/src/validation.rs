@@ -54,7 +54,6 @@ fn escape(s: &str) -> String {
 
 pub fn document_schema() -> Value {
     let mut schema = json!(schemars::schema_for!(ConfigDocument));
-    // Select one branch so invalid point fields retain their individual paths.
     let entry = &mut schema["$defs"]["Entry"];
     if let Some(branches) = entry["anyOf"].as_array() {
         *entry = json!({"type":"object","if":{"required":["generate"]},"then":branches[1],"else":branches[0]});
@@ -174,8 +173,6 @@ impl Checks<'_> {
             } else {
                 match s.operator.parse() {
                     Ok(plugin) => {
-                        // Older plugin schemas reject additional properties.
-                        // Core-owned fields were checked by alarm_levels above.
                         if matches!(
                             s.operator.split('@').next(),
                             Some("alarm" | "octavia.processor.alarm")
@@ -213,8 +210,6 @@ impl Checks<'_> {
         }
     }
 }
-/// Reserve string ports for RTU or recognizable Unix/Windows serial devices.
-/// COM numbers compare case-insensitively. Numeric TCP ports are shared.
 fn serial(params: &Params) -> Option<String> {
     let port = params.get("port")?.as_str()?;
     let upper = port.to_ascii_uppercase();

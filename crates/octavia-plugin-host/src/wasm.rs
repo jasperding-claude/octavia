@@ -1,4 +1,3 @@
-//! Synchronous component calls. Run on a blocking worker.
 use anyhow::{ensure, Result};
 use std::{collections::BTreeMap, path::Path};
 use wasmtime::{

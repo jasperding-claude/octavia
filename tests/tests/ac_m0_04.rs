@@ -9,8 +9,6 @@ use tokio::{
 
 #[tokio::test]
 async fn ac_m0_04_null_driver_describe() -> anyhow::Result<()> {
-    // Cargo doesn't set CARGO_BIN_EXE for examples. Ask Cargo for its artifact
-    // path so targeted test runs, custom target directories and .exe all work.
     let output = Command::new(env!("CARGO"))
         .args([
             "build",

@@ -30,8 +30,6 @@ pub struct SidecarMetrics {
     pub instance: String,
     pub pid: u32,
     pub rss_bytes: u64,
-    /// Windows private committed bytes. None on Linux and other platforms
-    /// where virtual memory is not a measure of private commitment.
     pub private_bytes: Option<u64>,
     pub cpu_percent: f32,
     pub restarts: u64,
@@ -60,7 +58,6 @@ impl Default for SupervisorConfig {
     }
 }
 
-/// Nonblocking event destination for supervised plugins.
 pub trait EventPublisher: Send + Sync + 'static {
     fn publish(&self, event: Event);
 }
@@ -202,8 +199,6 @@ impl Worker {
                     if child.id().is_some() {
                         terminate(&mut child).await;
                     }
-                    // A killed Kestrel process leaves its socket behind. Reap it
-                    // before rebinding the same supervisor-owned endpoint.
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::FileTypeExt;
@@ -322,8 +317,6 @@ impl Worker {
                 let id = Pid::from_u32(pid);
                 system.refresh_processes(ProcessesToUpdate::Some(&[id]), true);
                 let values = system.process(id).map(|p| {
-                    // sysinfo 0.37 on Windows reads PROCESS_MEMORY_COUNTERS_EX
-                    // via GetProcessMemoryInfo and stores PrivateUsage here.
                     #[cfg(windows)]
                     let private_bytes = Some(p.virtual_memory());
                     #[cfg(not(windows))]
@@ -384,8 +377,6 @@ fn spawn(entry: &Path, path: &Path, heap: Option<u64>) -> io::Result<(Child, Own
     {
         let parent = std::process::id();
         #[allow(unsafe_code)]
-        // SAFETY: only async-signal-safe kernel calls before exec. Check for
-        // parent death in the interval between fork and setting PDEATHSIG.
         unsafe {
             command.pre_exec(move || {
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
@@ -417,8 +408,6 @@ fn assign_job(child: &Child) -> io::Result<Ownership> {
         .raw_handle()
         .ok_or_else(|| io::Error::other("missing process handle"))?;
     #[allow(unsafe_code)]
-    // SAFETY: the job is uniquely owned immediately after creation, the
-    // child handle is borrowed for this call, and the buffer matches the class.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job.is_null() {

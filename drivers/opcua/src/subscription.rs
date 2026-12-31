@@ -23,7 +23,6 @@ struct State {
 #[derive(Default)]
 pub(super) struct Groups {
     pub routes: Routes,
-    // Serialize changes to the UA subscription across engine scan groups.
     state: Mutex<State>,
     pub ended: tokio::sync::watch::Sender<()>,
 }
@@ -44,8 +43,6 @@ impl Device {
             .copied()
     }
     pub(super) async fn disconnect(&self) {
-        // CloseSession deletes all remaining monitored items. Don't race it with
-        // DeleteSubscriptions when a gRPC stream is dropped during shutdown.
         let mut state = self.subscription.state.lock().await;
         state.closed = true;
         self.subscription.ended.send_replace(());

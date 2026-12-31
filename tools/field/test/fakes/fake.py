@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Fake system commands for tools/field/selftest.sh.
-
-Every fake command (systemctl, octavia, journalctl, reboot, sleep, nft, ssh, scp,
-sudo, claude, systemd-run, id, usermod, cargo, ss, mosquitto, mosquitto_sub) is a
-symlink to this file; the command name selects the behaviour. Shared state lives
-in $FAKE_STATE/state.json. Nothing here touches the real system: the "engine" is
-a `sleep` process so that `kill -9 <MainPID>` has something real to kill.
-"""
 import fcntl
 import json
 import os
@@ -27,11 +19,6 @@ _LOCK = None
 
 
 def load():
-    """Read the shared state under an exclusive lock; save() or release() unlocks.
-
-    Several fakes run at the same time (the soak monitor polls `octavia status`
-    while the driver runs disturbances), so every read-modify-write holds the lock.
-    """
     global _LOCK
     if _LOCK is None:
         _LOCK = open(STATE + ".lock", "w")
@@ -68,7 +55,6 @@ def alive(pid):
         os.kill(pid, 0)
     except OSError:
         return False
-    # a zombie child of a finished fake is not alive either
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().split()[2] != "Z"
@@ -92,7 +78,6 @@ def stall_after():
 
 
 def engine_tick(s):
-    """Emulate systemd for the octavia unit: restart after kill -9, watchdog after a stall."""
     u = s["units"].get("octavia")
     if not u or u.get("active") != "active":
         return
@@ -187,8 +172,6 @@ def journalctl():
     print("\n".join(s["journal"]))
     return 0
 
-
-# ---------- octavia CLI ----------
 
 DEFAULT = {"channels": [{"id": "machine", "driver": "octavia.driver.host", "devices": [{"id": "host", "points": [{"id": "cpu_usage"}]}]}]}
 
@@ -290,11 +273,7 @@ def parse_time(v):
     return int(time.mktime(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone) * 1000
 
 
-# ---------- other fakes ----------
-
-
 def sleep():
-    # Time runs 100 times faster, but never below 10 ms, so loops still make progress.
     secs = sum(float(re.sub(r"[smh]$", "", a)) * {"s": 1, "m": 60, "h": 3600}.get(a[-1], 1) for a in ARGS)
     time.sleep(max(0.01, secs / 100))
     return 0
@@ -334,7 +313,6 @@ def ssh():
     save(s)
     args = list(ARGS)
     if "-N" in args:
-        # Tunnel: serve a fake MCP endpoint on the forwarded local port.
         spec = args[args.index("-L") + 1]
         port = spec.split(":")[0]
         os.execvp(sys.executable, [sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "mcp_server.py"), port])
@@ -354,7 +332,6 @@ def scp():
 
 
 def sudo():
-    # Drop sudo's own options (-u USER takes a value) and VAR=value assignments.
     args = list(ARGS)
     while args and ("=" in args[0] or args[0].startswith("-")):
         args = args[2:] if args[0] in ("-u", "-g") else args[1:]
@@ -435,7 +412,6 @@ def cargo():
 
 
 def mise():
-    # `mise exec -- <cmd>` runs the command; everything else (install, trust) is a no-op.
     if "--" in ARGS:
         cmd = ARGS[ARGS.index("--") + 1 :]
         os.execvp(cmd[0], cmd)
