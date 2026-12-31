@@ -6,7 +6,7 @@
 - 新分支一律从最新的 `main` 拉取（`git fetch origin main && git checkout -B <分支> origin/main`），不从其他未合并的分支拉。
 - 开 PR 前先把最新的 `main` 合入工作分支（`git fetch origin main && git merge origin/main`），解决冲突，并重新通过构建、测试和验收后再提交。推送前建议跑一遍本地 CI（`mise run local-ci`，按改动范围选择，反馈比 PR 上快）。
 - 仓库已公开（2026-12-30），PR 上的 CI 在 GitHub 托管 runner 上运行（`docs/ci-self-hosted.md`）。PR 按编号顺序合并：`.github/workflows/auto-merge.yml` 把所有打开的 PR 按编号排队，依次合并 CI 全部通过、无冲突、带 `auto-merge` 标签的 PR；排在前面的 PR 没合并（没打标签、CI 未通过或未跑完、有冲突、草稿），后面的都不合并，不要的 PR 关闭后才放行。合并后自动删除 PR 所在的分支。CI 跑完、PR 打上或去掉标签、关闭时触发，没有定时任务。一个 PR 卡住会挡住后面所有 PR，CI 失败要尽快修。
-- PR 触发的作业不能用自托管 runner（陌生人的 PR 会在用户的机器上运行）；自托管 runner 只用于手动触发的作业（Mac GPU 帧耗时、长测）。
+- PR 触发的作业不能用自托管 runner（陌生人的 PR 会在用户的机器上运行）；自托管 runner 只用于手动触发的作业（长测）。CI 不做 Mac 验证：PR 需要 macOS、iOS 或 GPU 帧耗时验证时，告诉用户分支，让用户在自己的 Mac 上运行 `tools/field/verify.sh mac` 并发回日志。
 
 ## 分工
 

@@ -318,6 +318,30 @@ test_package() {
   [ "$(grep -c '^OCTAVIA_PACKAGE=' "$ENV")" = 1 ] || fail "OCTAVIA_PACKAGE duplicated"
 }
 
+test_mac() {
+  export FIELD_REPO="$SANDBOX/repo" FAKE_UNAME=Darwin
+  mkdir -p "$FIELD_REPO/client/app/build/macos"
+  run mac.sh || fail "rc $?: $(tail -n 30 "$SANDBOX/run.out")"
+  local log
+  log=$(latest_log mac)
+  has "$log" "\\[PASS\\] 构建 macOS 客户端"
+  has "$log" "\\[PASS\\] 构建 iOS 客户端（不签名）"
+  has "$log" "\\[PASS\\] C3 帧耗时测试（macOS GPU）"
+  has "$log" "p95 build 2.2 ms"
+  has "$log" "RESULT: PASS"
+  [ ! -e "$FIELD_REPO/client/app/build" ] || fail "build output left behind"
+  export FAKE_FLUTTER_DRIVE_RC=1
+  local rc=0
+  run mac.sh --skip-ios || rc=$?
+  [ "$rc" = 1 ] || fail "perf failure rc $rc"
+  has "$(latest_log mac)" "跳过 iOS 构建"
+  unset FAKE_UNAME FAKE_FLUTTER_DRIVE_RC
+  rc=0
+  run mac.sh || rc=$?
+  [ "$rc" = 1 ] || fail "non-mac rc $rc"
+  has "$SANDBOX/run.out" "要在 macOS 上运行"
+}
+
 test_push() {
   export HOME="$SANDBOX/home"
   cp "$ENV" "$SANDBOX/push.env"
@@ -372,6 +396,7 @@ t m10-05-abort test_m10_05_abort
 t soak-sim test_soak_sim
 t soak-report test_soak_report
 t package test_package
+t mac test_mac
 t push test_push
 t verify test_verify_run_and_clean
 

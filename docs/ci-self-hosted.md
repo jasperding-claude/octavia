@@ -2,10 +2,11 @@
 
 **2026-12-30 起，仓库公开，PR 上的 CI 全部回到 GitHub 托管 runner。** 公开仓库的托管 runner 免费，不再受账单限制。
 
-- 每个 PR 和每次推送到 `main`：CI（Linux、Windows 构建与全部测试、Linux x64 打包冒烟、现场脚本自测）；改了 `client/` 时再跑 Client（Linux、Web、Playwright、真实引擎集成测试，Android、macOS、iOS、Windows 构建）。只改 `docs/` 和根目录 `.md` 的 PR 只跑一个检测作业，其余显示为 skipped。
+- 每个 PR 和每次推送到 `main`：CI（Linux、Windows 构建与全部测试、Linux x64 打包冒烟、现场脚本自测）；改了 `client/` 时再跑 Client（Linux、Web、Playwright、真实引擎集成测试，Android、Windows 构建）。只改 `docs/` 和根目录 `.md` 的 PR 只跑一个检测作业，其余显示为 skipped。
 - auto-merge 在托管 runner 上运行，把所有打开的 PR 按编号排队：带 `auto-merge` 标签、检查全部通过、没有冲突的依次合并；排在前面的 PR 没打标签、没通过或有冲突时，后面的都不合并，关闭它才放行（2026-12-31 定）。合并后删除 PR 所在的分支。只改文档的 PR 也照常合并。
 - 本地 CI（`mise run local-ci`，`tools/local-ci.sh`）保留，推送前跑一遍反馈更快，但合并以 PR 上的 CI 为准。
 - 自托管 runner 只做托管 runner 做不了的事，而且**只能手动触发**（见第 2 节「公开仓库的安全规则」）。
+- **CI 不做 Mac 验证（2026-12-31 定）。** macOS、iOS 构建和 C3 的 GPU 帧耗时不在 CI 上跑：PR 需要 Mac 验证时，Claude 会说明分支，你在自己的 Mac 上、仓库里运行 `tools/field/verify.sh mac`（`--skip-ios`、`--skip-perf` 可以跳过对应项），把 `tools/field/logs/mac-*.log` 发给 Claude。原来的自托管 Mac runner 不再使用，可以停掉。
 
 历史：2026-12-28 因托管 runner 账单问题改用两台自托管 runner；2026-12-29 因 Ubuntu runner 掉线，改为不在 GitHub 上跑 CI、开 PR 前只靠本地 CI 把关、auto-merge 直接合并；2026-12-30 仓库公开后恢复为现在的做法。
 
@@ -15,8 +16,6 @@
 | --- | --- | --- |
 | GitHub 托管 `ubuntu-latest` | CI 的 Linux 检查、打包冒烟、现场脚本自测；Client 的 Linux / Web / Playwright / 集成测试、Android 构建；auto-merge | PR、推送到 `main`、手动 |
 | GitHub 托管 `windows-latest` | CI 的 Windows 检查；Client 的 Windows 构建 | 同上 |
-| GitHub 托管 `macos-latest` | Client 的 macOS、iOS 构建 | 推送到 `main`、手动（改了 `client/` 时）；PR 上不跑：托管 macOS runner 经常排不上，取消的作业会挡住 auto-merge |
-| 自托管 `MacBook-Pro`（`self-hosted, macOS, ARM64, octavia`） | C3 帧耗时（需要 GPU，见阶段 2 验收文档第 2 节） | 只能手动：Actions → Client → Run workflow，勾选 `perf` |
 | 自托管 `jiebing-ubuntu-01`（`self-hosted, Linux, X64, octavia`） | 长测（约 4 小时 20 分钟） | 只能手动：Actions → Long tests → Run workflow |
 
 **长测（手动触发）。** `.github/workflows/long-tests.yml` 在 Ubuntu 自托管 runner 上用 release 构建跑全部 `#[ignore]` 长测（M3-09、M3-01、M4-08、M6-01、M6-03、M6-06、M6-08、M8-01、M8-08、M8-15、M9-04、M10-06），默认参数下约 4 小时 20 分钟。可以只选部分用例、改时长；跑完在运行页面生成汇总表并上传日志。
@@ -60,7 +59,7 @@ sudo apt-get update && sudo apt-get install -y build-essential git curl unzip cl
 - Android SDK 不用手工装：Android 构建作业自己装，见 3.3。
 - 剩余磁盘建议 100 GB 以上。
 
-### 3.2 Mac（Apple 芯片）
+### 3.2 Mac（Apple 芯片，本地 Mac 验证用）
 
 - 安装 Xcode（App Store），然后执行：
 
@@ -74,10 +73,8 @@ sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -runFirstLaunch
 brew install cocoapods
 ```
 
-- Flutter 由 CI 通过 mise 自动安装；Mac 上的作业不编译 Rust，不需要 rustup。
-
-- **磁盘：** 每次 Flutter + Xcode 构建要占几 GB。如果这台 Mac 剩余空间不到 60 GB，Mac 上的作业就只在手动触发时运行。
-- **休眠：** runner 跑作业时 Mac 不能休眠，接电源时在「系统设置 → 电池」里关掉自动睡眠。
+- 安装 mise，`verify.sh mac` 用它按 `mise.toml` 装 Flutter；不编译 Rust，不需要 rustup。
+- **磁盘：** 每次 Flutter + Xcode 构建要占几 GB，脚本结束时删除 `client/app/build`。
 
 ### 3.3 Ubuntu 上的 Android SDK（构建 APK）
 
