@@ -683,7 +683,7 @@ mod tests {
         apply_data_dirs(root.path(), &manifest, &mut params)
             .await
             .unwrap();
-        let path = root.path().join("nested/cache");
+        let path = root.path().join("nested").join("cache");
         assert_eq!(params["cache"], serde_json::json!(path));
         assert!(tokio::fs::try_exists(path).await.unwrap());
         assert_eq!(params["state"], "custom");

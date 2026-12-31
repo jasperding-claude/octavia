@@ -354,9 +354,10 @@ def scp():
 
 
 def sudo():
+    # Drop sudo's own options (-u USER takes a value) and VAR=value assignments.
     args = list(ARGS)
     while args and ("=" in args[0] or args[0].startswith("-")):
-        args = args[1:]
+        args = args[2:] if args[0] in ("-u", "-g") else args[1:]
     return subprocess.call(args)
 
 

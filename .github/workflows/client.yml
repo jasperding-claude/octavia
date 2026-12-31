@@ -1,14 +1,22 @@
 name: Client
 
-# GitHub 上不再自动跑（2026-12-29 定）：PR 由本地 CI（tools/local-ci.sh）把关。
-# 只保留手动触发（Actions -> Client -> Run workflow），用来在两台自托管 runner 上
-# 复查 macOS、iOS、Android 构建和 C3 帧耗时，这些本地 Linux 跑不了。
-# 自托管 runner 分工见 docs/ci-self-hosted.md。
+# 仓库公开后（2026-12-30）恢复在 PR 上跑：改了 client/ 的 PR 和推送到 main 时运行，Linux、Web、
+# Playwright、Android、macOS、iOS、Windows 都在 GitHub 托管 runner 上。只有 C3 帧耗时（perf-macos）
+# 需要 GPU，留在自托管 Mac 上，并且只能手动触发（docs/ci-self-hosted.md）。
 on:
+  pull_request:
+    paths:
+      - 'client/**'
+      - '.github/workflows/client.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - '.github/workflows/client.yml'
   workflow_dispatch:
     inputs:
-      windows:
-        description: 同时构建 Windows（GitHub 托管 runner，账单恢复后才能用）
+      perf:
+        description: 在自托管 Mac 上跑 C3 帧耗时（需要 GPU，Mac 要开着）
         type: boolean
         default: false
 
@@ -18,40 +26,29 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   linux:
-    runs-on: [self-hosted, Linux, X64, octavia]
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     defaults:
       run:
         working-directory: client/app
     steps:
       - uses: actions/checkout@v4
-      - name: Self-hosted setup (PATH, disk guard, prerequisites)
+      - name: Linux setup (system packages, disk)
         working-directory: .
         run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "/usr/sbin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:/usr/sbin:$PATH"
-          df -h "$GITHUB_WORKSPACE"
-          avail=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -1 | tr -dc 0-9)
-          if [ "$avail" -lt 15 ]; then
-            echo "Only ${avail} GB free, removing build outputs"
-            rm -rf target client/app/build
-            df -h "$GITHUB_WORKSPACE"
-          fi
-          missing=()
-          # System packages only (docs/ci-self-hosted.md 3.1); CMake and Ninja come from mise.toml.
-          for c in cc clang pkg-config xvfb-run dbus-run-session gnome-keyring-daemon; do
-            command -v "$c" >/dev/null || missing+=("$c")
-          done
-          for p in gtk+-3.0 libsecret-1; do
-            pkg-config --exists "$p" 2>/dev/null || missing+=("$p (dev package)")
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Missing prerequisites on this runner: ${missing[*]} (see docs/ci-self-hosted.md 3.1)"
-            exit 1
-          fi
+          sudo apt-get update -q
+          # Flutter Linux desktop (GTK), the keyring used by flutter_secure_storage, Xvfb.
+          sudo apt-get install -y -q clang pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libsecret-1-dev gnome-keyring dbus-x11 xvfb
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p /mnt/target && sudo chown "$USER" /mnt/target && ln -s /mnt/target target
+          df -h / /mnt
       - name: Flutter, Node, CMake, Ninja and Rust from mise.toml
         # Rust comes from mise too: mise reads rust-toolchain.toml (version, components,
         # targets) and installs rustup in the runner user's home when it is missing.
@@ -82,12 +79,8 @@ jobs:
         timeout-minutes: 40
         run: |
           export USER="${USER:-$(id -un)}"
-          # Use a throwaway keyring. On a self-hosted desktop machine the runner
-          # user already has a login keyring with its own password; unlocking it
-          # with "ci" fails and libsecret then waits forever for a password
-          # prompt nobody can answer under Xvfb. A private data and runtime dir
-          # makes gnome-keyring create a fresh keyring and never touches the
-          # user's real one.
+          # Use a throwaway keyring (private data and runtime dir), so the test never
+          # depends on, or touches, a login keyring of the machine.
           KEYRING_HOME="$RUNNER_TEMP/keyring"
           rm -rf "$KEYRING_HOME"
           mkdir -p "$KEYRING_HOME/data" "$KEYRING_HOME/run"
@@ -100,40 +93,27 @@ jobs:
         working-directory: client/e2e
         run: |
           npm ci
-          npx playwright install chromium
+          npx playwright install --with-deps chromium
           npm test
       - name: Report disk usage
         if: always()
         working-directory: .
-        run: df -h "$GITHUB_WORKSPACE"
+        run: df -h / /mnt
 
   build:
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
+      # macOS and iOS run on pushes to main and manual runs only: GitHub's hosted macOS
+      # runners often have no capacity, and a cancelled job would block auto-merge.
       matrix:
-        include:
-          - target: macos
-            runner: '["self-hosted","macOS","ARM64","octavia"]'
-          - target: apk --debug
-            runner: '["self-hosted","Linux","X64","octavia"]'
-          - target: ios --no-codesign
-            runner: '["self-hosted","macOS","ARM64","octavia"]'
-    runs-on: ${{ fromJSON(matrix.runner) }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"apk --debug","runner":"ubuntu-latest"}]' || '[{"target":"macos","runner":"macos-latest"},{"target":"apk --debug","runner":"ubuntu-latest"},{"target":"ios --no-codesign","runner":"macos-latest"}]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Self-hosted disk guard
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          df -h "$GITHUB_WORKSPACE"
-          # Free GiB. df -P -k is the same on macOS and Linux (GNU df has no -g,
-          # and a failed df inside $(...) aborts the step under -e -o pipefail).
-          avail=$(( $(df -P -k "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}') / 1048576 ))
-          if [ "$avail" -lt 15 ]; then rm -rf client/app/build; df -h "$GITHUB_WORKSPACE"; fi
-      - name: Flutter from mise.toml (self-hosted)
-        if: runner.environment == 'self-hosted' && matrix.target != 'apk --debug'
+      - name: Flutter from mise.toml
+        if: matrix.target != 'apk --debug'
         uses: jdx/mise-action@v2
         with:
           install_args: flutter
@@ -155,8 +135,8 @@ jobs:
           ANDROID_PACKAGES: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358
         run: |
           set -euo pipefail
-          # sdkmanager and Gradle are Java programs and ignore HTTPS_PROXY;
-          # pass the runner's proxy to them as JVM system properties.
+          # sdkmanager and Gradle are Java programs and ignore HTTPS_PROXY; when a
+          # runner sits behind a proxy, pass it to them as JVM system properties.
           proxy="${HTTPS_PROXY:-${https_proxy:-}}"
           if [ -n "$proxy" ]; then
             hp=${proxy#*://}; hp=${hp#*@}; hp=${hp%%/*}
@@ -178,10 +158,6 @@ jobs:
         run: flutter build ${{ matrix.target }}
 
   build-windows:
-    # Runs only when the windows input is ticked: there is no Windows
-    # self-hosted runner and GitHub-hosted runners are blocked by billing
-    # (docs/ci-self-hosted.md).
-    if: inputs.windows
     name: Build windows
     runs-on: windows-latest
     timeout-minutes: 90
@@ -194,7 +170,9 @@ jobs:
         run: flutter build windows
 
   perf-macos:
-    # C3 frame times need a GPU (docs/phase2-acceptance.md section 2).
+    # C3 frame times need a GPU (docs/phase2-acceptance.md section 2): the self-hosted
+    # Mac. Manual only, so pull requests from anyone never run on that machine.
+    if: github.event_name == 'workflow_dispatch' && inputs.perf
     runs-on: [self-hosted, macOS, ARM64, octavia]
     timeout-minutes: 60
     defaults:

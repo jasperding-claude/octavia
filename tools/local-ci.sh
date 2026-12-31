@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 本地 CI：开 PR 前在本机（Linux x86_64）跑与 .github/workflows/ci.yml、client.yml 相同的检查。
-# GitHub 上不再自动跑 CI（2026-12-29 定，见 docs/ci-self-hosted.md 第 2 节），PR 全靠这里把关。
+# 本地 CI：推送前在本机（Linux x86_64）跑与 .github/workflows/ci.yml、client.yml 相同的检查，
+# 按改动范围选择，反馈比 PR 上的 CI 快。合并以 PR 上的 CI 为准（docs/ci-self-hosted.md）。
 #
 # 用法（在仓库根目录）：
 #   mise run local-ci             # 按改动只跑受影响的检查（与 origin/main 比较，含未提交的改动）
