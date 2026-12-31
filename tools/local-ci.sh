@@ -25,7 +25,7 @@
 # gnome-keyring-daemon）按 docs/ci-self-hosted.md 第 3 节装好；其余工具来自 mise.toml 和 rust-toolchain.toml。
 set -uo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/sbin:$PATH"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
 export USER="${USER:-$(id -un)}"
@@ -88,7 +88,8 @@ fi
 
 mise install -q || exit 1
 eval "$(mise env -s bash)"
-export DOTNET_ROOT="$(mise where dotnet)"
+DOTNET_ROOT="$(mise where dotnet)"
+export DOTNET_ROOT
 
 # 受影响的 Rust 包：改动所在的包，加上（传递地）依赖它们的工作区包，再加集成测试包 octavia-tests。
 pkg_args=()
@@ -217,7 +218,8 @@ if $package; then
 fi
 
 if $client; then
-  export OCTAVIA_PACKAGE_DIR="$PWD/target/package/$(cd target/package && ls -d octavia-*-x86_64-unknown-linux-gnu | head -n 1)"
+  OCTAVIA_PACKAGE_DIR="$(find "$PWD/target/package" -maxdepth 1 -type d -name 'octavia-*-x86_64-unknown-linux-gnu' | head -n 1)"
+  export OCTAVIA_PACKAGE_DIR
   step "dart package" bash -c 'cd client/packages/octavia_mcp && dart pub get && dart format --set-exit-if-changed . && dart analyze && dart test'
   step "flutter app" bash -c 'cd client/app && flutter pub get && flutter gen-l10n && dart format --set-exit-if-changed . && flutter analyze && flutter test'
   # 用临时密钥环，不碰本机用户自己的登录密钥环

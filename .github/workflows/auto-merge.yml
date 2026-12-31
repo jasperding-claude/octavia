@@ -1,15 +1,5 @@
 name: Auto-merge labeled PRs
 
-# 按创建顺序合并带 auto-merge 标签、CI 全部通过且无冲突的 PR，再删除已合并 PR 的分支。
-# 前面的 PR 没合并（CI 未通过、CI 未跑完、有冲突、草稿），后面的都不合并。
-# 仓库公开后（2026-12-30）恢复等 CI，并改到 GitHub 托管 runner 上运行：pull_request_target 对任何人
-# （包括 fork）提的 PR 都会触发，不能让它在自托管机器上跑（docs/ci-self-hosted.md 第 2 节）。
-# 这里只读取 PR 信息、调用 API，不检出也不运行 PR 的代码。
-# 不用定时任务，由事件触发：
-#   - CI 或 Client 跑完时（主要路径：检查通过后立即合并）；
-#   - PR 打上标签时（CI 先通过、后打标签的情况）；
-#   - PR 去掉标签、关闭或从草稿转为就绪时（排在前面挡路的 PR 让开后，继续合并后面的）；
-#   - 也可以在 Actions 页面手动触发。
 on:
   workflow_run:
     workflows: [CI, Client]
@@ -41,11 +31,9 @@ jobs:
       - name: Merge labeled PRs in order once CI passes
         run: |
           set -euo pipefail
-          # 带标签的 PR 按创建时间从早到晚排队，草稿也排在队里
-          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&sort=created&direction=asc&per_page=100" \
-            --jq ".[] | select(any(.labels[]; .name == \"$LABEL\")) | .number")
+          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&per_page=100" --jq '[.[].number] | sort | .[]')
           if [ -z "$prs" ]; then
-            echo "没有带 $LABEL 标签的 PR。"
+            echo "没有打开的 PR。"
             exit 0
           fi
           echo "待合并队列：$(tr '\n' ' ' <<<"$prs")"
@@ -66,6 +54,10 @@ jobs:
 
           for n in $prs; do
             pr=$(gh api "repos/$REPO/pulls/$n")
+            if ! jq -e --arg l "$LABEL" 'any(.labels[]; .name == $l)' <<<"$pr" >/dev/null; then
+              echo "::warning::PR #$n 没有 $LABEL 标签，按编号排在前面，停止合并；合并它或关闭它之后才继续。"
+              exit 0
+            fi
             if [ "$(jq -r .draft <<<"$pr")" = "true" ]; then
               echo "::warning::PR #$n 是草稿，停止合并，后面的 PR 等它先合并。"
               exit 0
