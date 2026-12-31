@@ -48,7 +48,7 @@ GitHub Actions 恢复前，「多平台」用例记为「待 CI」，不阻塞 A
 | C3-03 1 万点位点位表滚动 | 1500 | 7.5 ms | 1.3 ms | 8.5 ms |
 | C3-04 8 条曲线各 1 万点缩放与平移 | 180 | 6.7 ms | 2.1 ms | 8.5 ms |
 
-还没测的：Windows（暂无 Windows runner，见 `docs/ci-self-hosted.md`），iPad 与手机真机（GATE2-04 时复测）。手动触发 Client 时 `perf-macos` 会再跑一次，结果在运行页面的汇总里。
+还没测的：Windows（暂无 Windows runner，见 `docs/ci-self-hosted.md`），iPad 与手机真机（GATE2-04 时复测）。需要复测 macOS 帧耗时时，在 Mac 上运行 `tools/field/verify.sh mac`（CI 不再做 Mac 验证，2026-12-31 定）。
 
 ## 3. 里程碑用例
 

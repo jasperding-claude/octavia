@@ -421,6 +421,28 @@ def mise():
     return 0
 
 
+def flutter():
+    s = load()
+    log_call(s)
+    save(s)
+    if ARGS[:1] == ["drive"]:
+        print("C3-02 1000 points: p95 build 2.2 ms, raster 2.5 ms, total 4.6 ms")
+        return int(os.environ.get("FAKE_FLUTTER_DRIVE_RC", "0"))
+    return 0
+
+
+def uname():
+    if os.environ.get("FAKE_UNAME") and ARGS[:1] == ["-s"]:
+        print(os.environ["FAKE_UNAME"])
+        return 0
+    os.execvp("/usr/bin/uname" if os.path.exists("/usr/bin/uname") else "/bin/uname", ["uname"] + ARGS)
+
+
+def xcodebuild():
+    print("Xcode 27.0 (fake)")
+    return 0
+
+
 def ss():
     for port in list(range(15020, 15028)) + [1883]:
         print(f"LISTEN 0 128 0.0.0.0:{port} 0.0.0.0:*")
@@ -451,6 +473,9 @@ HANDLERS = {
     "cargo": cargo,
     "ss": ss,
     "mise": mise,
+    "flutter": flutter,
+    "uname": uname,
+    "xcodebuild": xcodebuild,
     "mosquitto": nothing,
     "mosquitto_sub": nothing,
     "wall": nothing,
